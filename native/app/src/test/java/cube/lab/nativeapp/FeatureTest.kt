@@ -201,4 +201,55 @@ class FeatureTest {
             assertTrue("$label not reached under a rotated scheme", raw.contentEquals(expected!!))
         }
     }
+
+    @Test
+    fun patternAlgorithmIsShortAndCorrect() {
+        for (n in 2..7) {
+            val cube = Cube(n)
+            val names = patternNames(n)
+            for (i in names.indices) {
+                val target = patternBoard(n, i)
+                val alg = patternMoves(n, i)
+                if (i == 0) {
+                    assertTrue("Solved must be the identity", alg.isEmpty())
+                    assertTrue(cube.isSolved(target))
+                    continue
+                }
+                assertTrue("${names[i]} ${n}x$n has no algorithm", alg.isNotEmpty())
+                assertTrue("${names[i]} ${n}x$n algorithm is unexpectedly long", alg.size <= 40)
+                val back = cube.apply(target, invSeq(alg))
+                assertTrue("${names[i]} ${n}x$n inverse algorithm does not solve the target", cube.isSolved(back))
+                val forward = cube.apply(cube.solved(), alg)
+                assertTrue("${names[i]} ${n}x$n algorithm does not reach the target", forward.contentEquals(target))
+            }
+        }
+    }
+
+    @Test
+    fun solvedToBigPatternUsesTheShortAlgorithm() {
+        for (n in 4..7) {
+            val cube = Cube(n)
+            val names = patternNames(n)
+            val input = cube.solved()
+            val inputPerm = BigCube.inferHomePerm(cube, input)
+            assertNotNull("${n}x$n solved scheme", inputPerm)
+            val mappedInput = BigCube.mapToHome(input, inputPerm!!)
+            for (i in 1 until names.size) {
+                val target = patternBoard(n, i)
+                if (cube.isSolved(target) || isUniformColourBoard(target, n)) continue
+                val expected = targetInInputScheme(cube, input, target, n)
+                assertNotNull("${names[i]} ${n}x$n scheme", expected)
+                val toSolvedInput = if (cube.isSolved(mappedInput)) emptyList()
+                else {
+                    val solved = BigCube.solve(cube, mappedInput)
+                    assertNotNull("${n}x$n solved input", solved)
+                    solved!!
+                }
+                val all = toSolvedInput + patternMoves(n, i)
+                assertTrue("${names[i]} ${n}x$n app path does not reach the target",
+                    cube.apply(input, all).contentEquals(expected!!))
+                assertTrue("${names[i]} ${n}x$n app path from solved is too long", all.size <= 45)
+            }
+        }
+    }
 }

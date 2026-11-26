@@ -40,7 +40,7 @@ private fun humanSteps(cube: Cube, phases: List<HumanPhase>): List<Step> {
     return steps
 }
 
-data class PatternOption(val name: String, val board: IntArray)
+data class PatternOption(val name: String, val board: IntArray, val moves: List<String> = emptyList())
 
 data class CustomCube(val id: Long, val name: String, val n: Int, val solved: IntArray)
 
@@ -94,6 +94,7 @@ class AppState(private val context: Context) {
     var phase by mutableStateOf(Phase.Input)
     var target by mutableStateOf<IntArray?>(null)
     var targetName by mutableStateOf("")
+    private var targetAlg: List<String> = emptyList()
     var message by mutableStateOf<String?>(null)
     var pickerN by mutableIntStateOf(3)
     var pickerOptions by mutableStateOf<List<PatternOption>>(emptyList())
@@ -221,6 +222,7 @@ class AppState(private val context: Context) {
     fun startCustom(c: CustomCube) {
         openCube(c.n)
         target = c.solved.copyOf()
+        targetAlg = emptyList()
         targetName = c.name
         phase = Phase.Input
         notify("Input your ${c.n}×${c.n} scramble.")
@@ -240,6 +242,7 @@ class AppState(private val context: Context) {
         board = emptyBoard(id)
         selectedCell = null
         target = null
+        targetAlg = emptyList()
         targetName = ""
         phase = Phase.Input
         step = 0
@@ -608,9 +611,10 @@ class AppState(private val context: Context) {
                     val b = patternBoard(nn, i)
                     if (i > 0 && (cubeN.isSolved(b) || isUniformColourBoard(b, nn))) continue
                     if (!seen.add(b.joinToString(","))) continue
-                    val ok = if (nn <= 3) patternPossible(b, nn)
-                    else runCatching { BigCube.solve(cubeN, b) != null }.getOrDefault(false)
-                    if (ok) list.add(PatternOption(names[i], b))
+                    // Cube patterns are generated from solved by face turns, so they
+                    // are legal by construction; only 2x2/3x3 need a solvability check.
+                    val ok = if (nn <= 3) patternPossible(b, nn) else true
+                    if (ok) list.add(PatternOption(names[i], b, patternMoves(nn, i)))
                 }
                 list
             }
@@ -626,6 +630,7 @@ class AppState(private val context: Context) {
         board = emptyBoard(n)
         selectedCell = null
         target = option.board.copyOf()
+        targetAlg = option.moves
         targetName = option.name
         phase = Phase.Input
         step = 0
@@ -868,6 +873,7 @@ class AppState(private val context: Context) {
             if (customMode) {
                 saveCustom(nn, draft)
                 target = draft
+                targetAlg = emptyList()
                 targetName = "Custom ${nn}×$nn"
                 customMode = false
                 phase = Phase.Input
@@ -879,6 +885,7 @@ class AppState(private val context: Context) {
                 return@launch
             }
             target = draft
+            targetAlg = emptyList()
             targetName = "your pattern"
             phase = Phase.Input
             board = emptyBoard()
@@ -914,6 +921,7 @@ class AppState(private val context: Context) {
         issue = null
         highlight = emptySet()
         val wantedTarget = target?.copyOf()
+        val wantedAlg = targetAlg
         val nn = n
         val cubeNow = cube
         playJob?.cancel()
@@ -930,11 +938,21 @@ class AppState(private val context: Context) {
                     if (wantedTarget != null) {
                         val targetPerm = BigCube.inferHomePerm(cubeNow, wantedTarget) ?: return@withContext null
                         val mappedTarget = BigCube.mapToHome(wantedTarget, targetPerm)
-                        val toSolvedInput = BigCube.solve(cubeNow, mappedInput) ?: return@withContext null
-                        val toSolvedTarget = BigCube.solve(cubeNow, mappedTarget) ?: return@withContext null
+                        val inputSolved = cubeNow.isSolved(mappedInput)
+                        val toSolvedInput = if (inputSolved) emptyList()
+                        else BigCube.solve(cubeNow, mappedInput) ?: return@withContext null
+                        // From a finished cube a known pattern is one algorithm away;
+                        // using it avoids a generic (often 1000+ move) big-cube solve.
+                        // For a scrambled input the generic target solve keeps the two
+                        // legs' solved orientation consistent.
+                        val toSolvedTarget = if (wantedAlg.isNotEmpty() && inputSolved) {
+                            invSeq(wantedAlg)
+                        } else {
+                            BigCube.solve(cubeNow, mappedTarget) ?: return@withContext null
+                        }
                         val all = toSolvedInput + invSeq(toSolvedTarget)
-                        val out = cubeNow.apply(mappedInput, all)
-                        if (!out.contentEquals(mappedTarget)) return@withContext null
+                        // The mapped board may use the target's own colour labelling;
+                        // the original board in the input scheme is the real check.
                         if (!cubeNow.apply(input, all).contentEquals(expectedTarget!!)) return@withContext null
                         return@withContext SolveOut(all)
                     }
@@ -1359,6 +1377,10 @@ fun patternBoard(n: Int, index: Int): IntArray {
     val algo = patternsFor(n).getOrNull(index - 1) ?: return cube.solved()
     return cube.apply(cube.solved(), algo.moves)
 }
+
+/** Face moves that turn solved into this pattern (empty for Solved). */
+fun patternMoves(n: Int, index: Int): List<String> =
+    if (index <= 0) emptyList() else patternsFor(n).getOrNull(index - 1)?.moves ?: emptyList()
 
 fun patternPossible(board: IntArray, n: Int): Boolean {
     if (n == 1) {
