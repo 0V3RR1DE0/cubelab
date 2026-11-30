@@ -116,13 +116,13 @@ fun App(state: AppState) {
     BackHandler(enabled = state.scannerOpen || state.screen != Screen.Home) {
         if (state.scannerOpen) state.scannerOpen = false else state.goHome()
     }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
+    Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Color(0xFFEEF2FF)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
         when (state.screen) {
             Screen.Home -> HomeScreen(state)
             Screen.Cube -> CubeScreen(state)
@@ -153,6 +153,7 @@ fun App(state: AppState) {
                     fontSize = 13.sp,
                 )
             }
+        }
         }
     }
 }

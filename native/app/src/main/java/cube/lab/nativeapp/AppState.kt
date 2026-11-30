@@ -933,29 +933,40 @@ class AppState(private val context: Context) {
                 expectedTarget = wantedTarget?.let { targetInInputScheme(cubeNow, input, it, nn) }
                 if (wantedTarget != null && expectedTarget == null) return@withContext null
                 if (nn >= 4) {
-                    val perm = BigCube.inferHomePerm(cubeNow, input) ?: return@withContext null
-                    val mappedInput = BigCube.mapToHome(input, perm)
                     if (wantedTarget != null) {
+                        if (input.contentEquals(expectedTarget)) return@withContext SolveOut(emptyList())
+                        val targetIsSolved = cubeNow.isSolved(wantedTarget)
+                        val knownAlg: List<String>? = when {
+                            targetIsSolved -> emptyList()
+                            wantedAlg.isNotEmpty() -> wantedAlg
+                            else -> {
+                                val ti = patternIndexForBoard(nn, wantedTarget)
+                                if (ti > 0) patternMoves(nn, ti) else null
+                            }
+                        }
+                        if (knownAlg != null) {
+                            val toSolved = solveBigToSolved(cubeNow, input, nn)
+                            if (toSolved != null) {
+                                val all = toSolved + knownAlg
+                                if (cubeNow.apply(input, all).contentEquals(expectedTarget!!)) {
+                                    return@withContext SolveOut(all)
+                                }
+                            }
+                        }
+                        // Custom/unknown target: solve input and target generically
+                        // in the home scheme, then compose the two legs.
+                        val perm = BigCube.inferHomePerm(cubeNow, input) ?: return@withContext null
+                        val mappedInput = BigCube.mapToHome(input, perm)
                         val targetPerm = BigCube.inferHomePerm(cubeNow, wantedTarget) ?: return@withContext null
                         val mappedTarget = BigCube.mapToHome(wantedTarget, targetPerm)
-                        val inputSolved = cubeNow.isSolved(mappedInput)
-                        val toSolvedInput = if (inputSolved) emptyList()
-                        else BigCube.solve(cubeNow, mappedInput) ?: return@withContext null
-                        // From a finished cube a known pattern is one algorithm away;
-                        // using it avoids a generic (often 1000+ move) big-cube solve.
-                        // For a scrambled input the generic target solve keeps the two
-                        // legs' solved orientation consistent.
-                        val toSolvedTarget = if (wantedAlg.isNotEmpty() && inputSolved) {
-                            invSeq(wantedAlg)
-                        } else {
-                            BigCube.solve(cubeNow, mappedTarget) ?: return@withContext null
-                        }
+                        val toSolvedInput = BigCube.solve(cubeNow, mappedInput) ?: return@withContext null
+                        val toSolvedTarget = BigCube.solve(cubeNow, mappedTarget) ?: return@withContext null
                         val all = toSolvedInput + invSeq(toSolvedTarget)
-                        // The mapped board may use the target's own colour labelling;
-                        // the original board in the input scheme is the real check.
                         if (!cubeNow.apply(input, all).contentEquals(expectedTarget!!)) return@withContext null
                         return@withContext SolveOut(all)
                     }
+                    val perm = BigCube.inferHomePerm(cubeNow, input) ?: return@withContext null
+                    val mappedInput = BigCube.mapToHome(input, perm)
                     if (nn == 4) {
                         val phases = runCatching { HumanBig4.solve(cubeNow, mappedInput) }.getOrNull()
                         if (phases != null) {
@@ -1364,9 +1375,24 @@ private val PATTERN_2 = listOf(
     PatternAlgo("Two-colour", CUBE_IN_CUBE),
 )
 
-private fun patternsFor(n: Int): List<PatternAlgo> = if (n == 2) PATTERN_2 else PATTERN_3
+// 3x3-only art: these two do not scale meaningfully to big cubes.
+private val PATTERN_BIG = PATTERN_3.filter { it.name != "Cube in a cube in a cube" && it.name != "Superflip" }
 
-// Kept for callers that iterate the 3x3+ list by index.
+// Genuine 4x4 art (wide/slice moves), from the classic 4x4 pattern set.
+private val PATTERN_4 = PATTERN_BIG + listOf(
+    PatternAlgo("Small box big box", listOf("B'", "U'", "B'", "L'", "D", "B", "U", "D2", "B", "U", "L", "D'", "L'", "U'", "L2", "D")),
+    PatternAlgo("Opposite boxes", listOf("Bw2", "Rw'", "Dw", "Rw", "Dw'", "Rw'", "Dw", "Rw", "Uw", "Rw'", "Dw'", "Rw", "Dw", "Rw'", "Dw'", "Rw", "Uw'", "Bw2")),
+    PatternAlgo("Checker", listOf("B2", "R2", "D'", "F2", "D2", "B2", "U", "B2", "L2", "U", "L'", "R'", "B", "D", "U", "L2", "R", "Fw2", "Lw2", "D", "U", "Bw2", "Dw2", "R2", "B", "U2", "R", "L")),
+)
+
+private fun patternsFor(n: Int): List<PatternAlgo> = when (n) {
+    2 -> PATTERN_2
+    3 -> PATTERN_3
+    4 -> PATTERN_4
+    else -> PATTERN_BIG
+}
+
+// Kept for callers that iterate the 3x3 list by index.
 val PATTERN_NAMES = listOf("Solved") + PATTERN_3.map { it.name }
 
 fun patternNames(n: Int): List<String> = listOf("Solved") + patternsFor(n).map { it.name }
@@ -1381,6 +1407,36 @@ fun patternBoard(n: Int, index: Int): IntArray {
 /** Face moves that turn solved into this pattern (empty for Solved). */
 fun patternMoves(n: Int, index: Int): List<String> =
     if (index <= 0) emptyList() else patternsFor(n).getOrNull(index - 1)?.moves ?: emptyList()
+
+/** Moves that take any 4x4-7x7 input (any colour scheme) to a solved cube. */
+fun solveBigToSolved(cube: Cube, input: IntArray, n: Int): List<String>? {
+    if (cube.isSolved(input)) return emptyList()
+    for (i in 1 until patternNames(n).size) {
+        val expected = targetInInputScheme(cube, input, patternBoard(n, i), n) ?: continue
+        if (expected.contentEquals(input)) return invSeq(patternMoves(n, i))
+    }
+    val perm = BigCube.inferHomePerm(cube, input) ?: return null
+    val mapped = BigCube.mapToHome(input, perm)
+    val moves = if (n == 4) {
+        runCatching { HumanBig4.solve(cube, mapped) }
+            .getOrNull()
+            ?.flatMap { it.moves }
+            ?.takeIf { cube.isSolved(cube.apply(input, it)) }
+            ?: BigCube.solve(cube, mapped)
+    } else {
+        BigCube.solve(cube, mapped)
+    }
+    if (moves == null || !cube.isSolved(cube.apply(input, moves))) return null
+    return moves
+}
+
+/** Index of a known pattern board in the size's catalogue, or -1. */
+fun patternIndexForBoard(n: Int, board: IntArray): Int {
+    for (i in 1 until patternNames(n).size) {
+        if (patternBoard(n, i).contentEquals(board)) return i
+    }
+    return -1
+}
 
 fun patternPossible(board: IntArray, n: Int): Boolean {
     if (n == 1) {

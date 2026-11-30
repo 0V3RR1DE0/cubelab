@@ -57,6 +57,7 @@ object InputFill {
                 }
                 if (!ok) continue
             }
+            if (!schemeMatchesPainted(n, board, map, scheme)) continue
             val out = completeWithScheme(n, board, cube, map, scheme) { b ->
                 val state = decodeCubies(b, cube, scheme) ?: return@completeWithScheme false
                 if (n == 2) state.cp.toSet().size == 8 && state.co.sum() % 3 == 0
@@ -65,6 +66,27 @@ object InputFill {
             if (out != null) return out
         }
         return null
+    }
+
+    /** Cheap prune: every fully painted corner/edge must exist under this scheme. */
+    private fun schemeMatchesPainted(n: Int, board: IntArray, map: CubieMap, scheme: IntArray): Boolean {
+        val cornerKeys = HashSet<String>()
+        for (p in 0 until 8) cornerKeys.add(map.corners[p].faces.map { scheme[it] }.sorted().joinToString(","))
+        for (p in 0 until 8) {
+            val fs = map.corners[p].facelets
+            val cols = fs.map { board[it] }
+            if (cols.all { it >= 0 } && cols.sorted().joinToString(",") !in cornerKeys) return false
+        }
+        if (n == 3) {
+            val edgeKeys = HashSet<String>()
+            for (p in 0 until 12) edgeKeys.add(map.edges[p].faces.map { scheme[it] }.sorted().joinToString(","))
+            for (p in 0 until 12) {
+                val fs = map.edges[p].facelets
+                val cols = fs.map { board[it] }
+                if (cols.all { it >= 0 } && cols.sorted().joinToString(",") !in edgeKeys) return false
+            }
+        }
+        return true
     }
 
     private fun completeWithScheme(
@@ -98,7 +120,7 @@ object InputFill {
         val usedC = BooleanArray(8)
         val usedE = BooleanArray(12)
         var nodes = 0
-        val nodeLimit = 4_000_000
+        val nodeLimit = 20_000_000
 
         fun placeEdges(i: Int, order: IntArray): Boolean {
             if (i == order.size) return validate(out)

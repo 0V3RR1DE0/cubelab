@@ -252,4 +252,52 @@ class FeatureTest {
             }
         }
     }
+
+    @Test
+    fun patternToPatternIsShortAndExact() {
+        for (n in 4..7) {
+            val cube = Cube(n)
+            val names = patternNames(n)
+            for (p in 1 until names.size) {
+                val input = patternBoard(n, p)
+                val pMoves = patternMoves(n, p)
+                assertTrue("${names[p]} ${n}x$n does not solve back", cube.isSolved(cube.apply(input, invSeq(pMoves))))
+                for (q in 0 until names.size) {
+                    if (p == q) continue
+                    val target = patternBoard(n, q)
+                    val qMoves = if (q == 0) emptyList() else patternMoves(n, q)
+                    val all = invSeq(pMoves) + qMoves
+                    assertTrue("${names[p]} -> ${names[q]} ${n}x$n not reached", cube.apply(input, all).contentEquals(target))
+                    assertTrue("${names[p]} -> ${names[q]} ${n}x$n too long: ${all.size}", all.size <= 80)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun bigKnownTargetsComposeShortly() {
+        for (n in 4..7) {
+            val cube = Cube(n)
+            val names = patternNames(n)
+            val inputs = ArrayList<Pair<String, IntArray>>()
+            inputs.add("solved" to cube.solved())
+            for (p in 1 until names.size) inputs.add(names[p] to patternBoard(n, p))
+            for ((inputName, input) in inputs) {
+                val toSolved = solveBigToSolved(cube, input, n)
+                assertNotNull("$inputName ${n}x$n not solvable to solved", toSolved)
+                assertTrue("$inputName ${n}x$n solved leg wrong", cube.isSolved(cube.apply(input, toSolved!!)))
+                for (q in 1 until names.size) {
+                    val target = patternBoard(n, q)
+                    val expected = targetInInputScheme(cube, input, target, n)
+                    assertNotNull("$inputName -> ${names[q]} ${n}x$n scheme", expected)
+                    val all = toSolved + patternMoves(n, q)
+                    assertTrue(
+                        "$inputName -> ${names[q]} ${n}x$n not reached (${all.size} moves)",
+                        cube.apply(input, all).contentEquals(expected!!),
+                    )
+                    assertTrue("$inputName -> ${names[q]} ${n}x$n too long: ${all.size}", all.size <= 300)
+                }
+            }
+        }
+    }
 }
