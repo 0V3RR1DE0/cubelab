@@ -248,7 +248,7 @@ private fun TrainingTimer(onBack: () -> Unit) {
     var pressed by remember { mutableStateOf(false) }
     var armed by remember { mutableStateOf(false) }
     var activePenalty by remember { mutableStateOf(Penalty.NONE) }
-    var lastDnf by remember { mutableStateOf(false) }
+    var lastSolve by remember { mutableStateOf<SolveTime?>(null) }
     var lockoutUntil by remember { mutableStateOf(0L) }
     var hint by remember { mutableStateOf<String?>(null) }
 
@@ -262,7 +262,7 @@ private fun TrainingTimer(onBack: () -> Unit) {
         inspectionSince = null
         inspectionMs = 0
         elapsedMs = 0
-        lastDnf = false
+        lastSolve = null
         runningSince = now
         hint = null
     }
@@ -275,11 +275,21 @@ private fun TrainingTimer(onBack: () -> Unit) {
         val next = solves + solve
         solves = next
         if (!TrainingStore.write(file, next)) hint = "Could not save this solve."
-        elapsedMs = solve.time.finalMs ?: rawMs
-        lastDnf = solve.time.finalMs == null
+        lastSolve = solve.time
         activePenalty = Penalty.NONE
         lockoutUntil = now + STOP_LOCKOUT_NS
         armed = false
+    }
+
+    // Tap-to-cycle penalties on a stored solve, so a +2 or DNF can be fixed by hand.
+    fun cyclePenalty(target: TrainingSolve) {
+        val index = solves.indexOfFirst { it === target }
+        if (index < 0) return
+        val next = nextPenalty(target.penalty)
+        val updated = withPenalty(solves, index, next)
+        solves = updated
+        if (!TrainingStore.write(file, updated)) hint = "Could not save this change."
+        if (target === puzzleSolves.lastOrNull()) lastSolve = SolveTime(target.rawMs, next)
     }
 
     // Arms the pad once the finger has been held long enough.
@@ -307,8 +317,7 @@ private fun TrainingTimer(onBack: () -> Unit) {
     val display = when {
         running -> formatTime(elapsedMs)
         inspecting -> formatTime((TimerLogic.INSPECTION_LIMIT_MS - inspectionMs).coerceAtLeast(0))
-        lastDnf -> "DNF"
-        else -> formatTime(elapsedMs)
+        else -> timerReadout(elapsedMs, lastSolve)
     }
     val penaltyNow = if (inspecting) TimerLogic.inspectionPenalty(inspectionMs) else Penalty.NONE
 
@@ -351,6 +360,8 @@ private fun TrainingTimer(onBack: () -> Unit) {
                         elapsedMs = 0
                         inspectionSince = null
                         inspectionMs = 0
+                        activePenalty = Penalty.NONE
+                        lastSolve = null
                         hint = null
                     },
                 ) {
@@ -401,12 +412,12 @@ private fun TrainingTimer(onBack: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StatCard("Single", formatTime(stats.singleMs), Modifier.weight(1f))
+            StatCard("Single", formatStat(stats.singleMs, puzzleSolves.size, 1), Modifier.weight(1f))
             if (puzzle.big) {
-                StatCard("Mo3", formatTime(stats.mo3Ms), Modifier.weight(1f))
+                StatCard("Mo3", formatStat(stats.mo3Ms, puzzleSolves.size, 3), Modifier.weight(1f))
             } else {
-                StatCard("Ao5", formatTime(stats.ao5Ms), Modifier.weight(1f))
-                StatCard("Ao12", formatTime(stats.ao12Ms), Modifier.weight(1f))
+                StatCard("Ao5", formatStat(stats.ao5Ms, puzzleSolves.size, 5), Modifier.weight(1f))
+                StatCard("Ao12", formatStat(stats.ao12Ms, puzzleSolves.size, 12), Modifier.weight(1f))
             }
         }
 
@@ -483,7 +494,7 @@ private fun TrainingTimer(onBack: () -> Unit) {
             }
         }
 
-        RecentSolves(puzzleSolves)
+        RecentSolves(puzzleSolves, onCyclePenalty = { cyclePenalty(it) })
     }
 }
 
@@ -509,37 +520,47 @@ private fun StatCard(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun RecentSolves(puzzleSolves: List<TrainingSolve>) {
+private fun RecentSolves(puzzleSolves: List<TrainingSolve>, onCyclePenalty: (TrainingSolve) -> Unit) {
     val recent = puzzleSolves.takeLast(5).reversed()
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (recent.isEmpty()) {
-            Text("No solves yet.", fontSize = 11.5.sp, color = TMuted)
-        } else {
-            recent.forEachIndexed { i, solve ->
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    color = TPanel,
-                    border = BorderStroke(1.dp, TLine),
-                ) {
-                    Column(
-                        Modifier.padding(vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (recent.isEmpty()) {
+                Text("No solves yet.", fontSize = 11.5.sp, color = TMuted)
+            } else {
+                recent.forEachIndexed { i, solve ->
+                    Surface(
+                        modifier = Modifier.weight(1f).clickable { onCyclePenalty(solve) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = TPanel,
+                        border = BorderStroke(1.dp, TLine),
                     ) {
-                        Text("#${puzzleSolves.size - i}", fontSize = 9.5.sp, color = TMuted)
-                        Text(
-                            formatTime(solve.time.finalMs),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TInk,
-                            maxLines = 1,
-                        )
+                        Column(
+                            Modifier.padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("#${puzzleSolves.size - i}", fontSize = 9.5.sp, color = TMuted)
+                            Text(
+                                formatSolve(solve.time),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TInk,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
+        }
+        if (recent.isNotEmpty()) {
+            Text(
+                "Tap a solve to cycle +2 / DNF",
+                modifier = Modifier.padding(top = 4.dp),
+                fontSize = 10.sp,
+                color = TMuted,
+            )
         }
     }
 }

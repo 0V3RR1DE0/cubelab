@@ -72,9 +72,9 @@ object TrainingContent {
             algorithmName = "Sune",
             moves = "R U R' U R U2 R'",
             explanation = "Sune twists three top corners one way and leaves the fourth corner and the first face alone. " +
-                "Hold the correctly oriented corner at the back-left before starting. " +
+                "Hold the correctly oriented corner at the front-left before starting. " +
                 "Every one-corner-correct OLL case is either Sune or Anti-Sune.",
-            commonMistake = "Running Sune from the wrong angle: with the solved corner in another slot you reach a different OLL case.",
+            commonMistake = "Running Sune from the wrong angle: with the oriented corner in another slot you reach a different OLL case.",
         ),
         lesson(
             id = "ortega.oll.antisune",
@@ -98,19 +98,19 @@ object TrainingContent {
             explanation = "H twists two diagonal pairs of corners when no top sticker points up. " +
                 "The first face survives every move. " +
                 "One application leaves the whole top oriented, so only PBL remains.",
-            commonMistake = "Using H when only the two adjacent corners need twisting; that is the Pi case.",
+            commonMistake = "Using H on the Pi case: both have all four corners twisted, but H twists diagonal pairs and Pi twists adjacent pairs.",
         ),
         lesson(
             id = "ortega.oll.pi",
             puzzle = ORTEGA,
             title = "OLL · Pi",
-            goal = "Orient all corners when the two oriented ones are adjacent.",
+            goal = "Orient all four corners when none is oriented, for the Pi pattern.",
             algorithmName = "Pi",
             moves = "R U2 R2 U' R2 U' R2 U2 R",
-            explanation = "Pi handles the case with a pair of adjacent corners correctly oriented. " +
-                "It cycles the other two through the top and preserves the first face. " +
+            explanation = "Pi is the all-twisted case whose two twisted pairs sit next to each other: no top sticker points up and one application orients all four. " +
+                "It preserves the first face just like H. " +
                 "Because it is longer than Sune, identify it before you start turning.",
-            commonMistake = "Confusing Pi with H: check whether the two oriented corners are adjacent (Pi) or diagonal (H).",
+            commonMistake = "Confusing Pi with H: both have all four corners twisted; Pi has adjacent pairs and H diagonal pairs.",
         ),
         lesson(
             id = "ortega.oll.t",
@@ -231,9 +231,10 @@ object TrainingContent {
             algorithmName = "Line algorithm (F R U R' U' F')",
             moves = "F R U R' U' F'",
             explanation = "This orients the yellow edges into a cross without disturbing the first two layers. " +
-                "Use it on a horizontal line; on an L shape put the corner at front-left and apply it once to reach the line. " +
-                "A dot needs two applications or the wide variant Fw R U R' U' Fw'.",
-            commonMistake = "Stopping after one application on a dot: that only converts it to an L, not a cross.",
+                "Hold a line so the two oriented edges are left and right; one application turns it into the cross. " +
+                "Hold an L with its two oriented edges at the back and left; one application turns it into that line. " +
+                "A dot takes three applications (dot → L → line → cross); the wide variant Fw R U R' U' Fw' reaches a line in one, which is then held level for the plain trigger.",
+            commonMistake = "Holding the L with its corner at the front-left: there the trigger changes nothing, so the two oriented edges must sit at the back and left.",
         ),
         lesson(
             id = "lbl.yellow-corners.sune",
@@ -341,9 +342,10 @@ object TrainingContent {
             algorithmName = "2-look OLL step 1",
             moves = "F R U R' U' F'",
             explanation = "The first look of 2-look OLL orients the top edges with a single trigger. " +
-                "Apply it to a line, or to an L with the corner at front-left; a dot needs the wide-move variant. " +
+                "A level line (oriented edges left and right) becomes the cross in one application; an L must be held with its two oriented edges at the back and left. " +
+                "A dot takes three steps, or one application of the wide variant Fw R U R' U' Fw' to reach a line. " +
                 "Corners are deliberately left free for the second look.",
-            commonMistake = "Starting with a corner-orientation algorithm: 2-look OLL always orients edges first.",
+            commonMistake = "Holding the L at the front-left, where the trigger changes nothing: the L needs its corner at the back-left.",
         ),
         lesson(
             id = "cfop.oll.corners",
@@ -485,9 +487,9 @@ object TrainingContent {
             title = "4×4 PLL parity",
             goal = "Swap the two edges that a 3×3 cannot swap.",
             algorithmName = "4×4 PLL parity",
-            moves = "r2 U2 r2 Uw2 r2 Uw2",
+            moves = "2R2 U2 2R2 Uw2 2R2 Uw2",
             explanation = "PLL parity shows up as two swapped edges after the last layer is otherwise solved. " +
-                "The short r2/Uw2 sequence swaps them without touching corners or centres. " +
+                "The short 2R2/Uw2 sequence swaps them and leaves the centres and the rest of the last layer intact. " +
                 "Use it at the end of the solve, then finish with the usual AUF.",
             commonMistake = "Trying a 3×3 PLL: no 3×3 algorithm can swap exactly two edges.",
         ),
@@ -500,10 +502,10 @@ object TrainingContent {
             goal = "Align the three centre triangles of each face.",
             algorithmName = "Vertex turn",
             moves = "R",
-            explanation = "A centre is the small triangle in the middle of each face; turning a vertex cycles the three centres around it. " +
-                "Align each face's centres by turning vertices, not tips. " +
-                "Centres must be solved first because later triggers assume they are fixed.",
-            commonMistake = "Turning tips to move centres: a tip only moves its own sticker.",
+            explanation = "Each centre piece shows one small triangle on each of the three faces around its corner. " +
+                "Turning a vertex twists that vertex's centre, changing the colour it shows on each face, and leaves the other centres alone. " +
+                "Align each face's three centre triangles by turning vertices, not tips, because later triggers assume the centres are fixed.",
+            commonMistake = "Turning tips to move centres: a tip turn only moves its own three stickers and never the centres.",
         ),
         lesson(
             id = "pyra.first-layer",
@@ -584,9 +586,9 @@ object TrainingContent {
             goal = "Fix the four tips after everything else.",
             algorithmName = "Tip turn",
             moves = "u",
-            explanation = "A tip is the single-sticker pyramid on each corner and always turns by itself. " +
-                "Solve it last, because every main-vertex turn scrambles the tips again. " +
-                "One tip needs at most one turn, so this step costs at most four moves.",
+            explanation = "A tip is the small three-sticker pyramid at each corner and always turns by itself. " +
+                "Solve it last, because every main-vertex turn drags the tip on that vertex along and scrambles it again. " +
+                "One 120° turn either way fixes any single tip, so this step costs at most four moves.",
             commonMistake = "Solving tips early and then doing main-vertex turns, which scrambles them again.",
         ),
     )
@@ -692,3 +694,32 @@ fun formatTime(ms: Long?): String {
         String.format(Locale.US, "%02d.%02d", totalSec, cs)
     }
 }
+
+/** A stat card value: `—` until the window has [window] solves, then the time or `DNF`. */
+fun formatStat(ms: Long?, solves: Int, window: Int): String =
+    if (solves >= window) formatTime(ms) else "—"
+
+/** Big readout once the clock is idle: the last solve with its penalty, or the elapsed value. */
+fun timerReadout(elapsedMs: Long, lastSolve: SolveTime?): String =
+    lastSolve?.let { formatSolve(it) } ?: formatTime(elapsedMs)
+
+/** A solve as the timer shows it: final time, `+` for a +2, `DNF` for a DNF. */
+fun formatSolve(time: SolveTime): String {
+    val text = formatTime(time.finalMs)
+    return if (time.penalty == Penalty.PLUS2 && time.finalMs != null) "$text+" else text
+}
+
+/** Next penalty in the recent-solve tap cycle: none -> +2 -> DNF -> none. */
+fun nextPenalty(penalty: Penalty): Penalty = when (penalty) {
+    Penalty.NONE -> Penalty.PLUS2
+    Penalty.PLUS2 -> Penalty.DNF
+    Penalty.DNF -> Penalty.NONE
+}
+
+/** [solves] with the solve at [index] carrying [penalty]; other solves are untouched. */
+fun withPenalty(solves: List<TrainingSolve>, index: Int, penalty: Penalty): List<TrainingSolve> =
+    if (index !in solves.indices) {
+        solves
+    } else {
+        solves.mapIndexed { i, solve -> if (i == index) solve.copy(penalty = penalty) else solve }
+    }
