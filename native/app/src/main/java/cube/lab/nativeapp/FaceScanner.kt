@@ -29,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +60,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalContext
 import java.util.concurrent.Executors
+import kotlinx.coroutines.delay
 
 private const val FRAME_WINDOW = 5
 private const val GRID_FRACTION = 0.86f
@@ -66,7 +69,9 @@ private val ScannerBg = Color(0xFF080A10)
 private val ScannerInk = Color(0xFFEEF2FF)
 private val ScannerMuted = Color(0xFF93A0B8)
 private val ScannerLine = Color(0x33FFFFFF)
-private val ScannerGridInk = Color(0xE611151F)
+// White alignment lines under a dark edge stay above 3:1 on any sticker colour.
+private val ScannerGridInk = Color(0xF2FFFFFF)
+private val ScannerGridShadow = Color(0xCC000000)
 private val ScannerError = Color(0xFFFFC9CC)
 
 private val ScannerPalette = intArrayOf(
@@ -166,6 +171,14 @@ private fun LiveScanner(
     var edited by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var status by remember { mutableStateOf<String?>(null) }
     var cameraError by remember { mutableStateOf(false) }
+    var cameraStarted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (!cameraStarted && !cameraError) {
+            if (frames.hasFrames()) cameraStarted = true
+            delay(120)
+        }
+    }
 
     val controller = remember(context, n) {
         LifecycleCameraController(context).apply {
@@ -282,13 +295,29 @@ private fun LiveScanner(
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, ScannerLine),
         ) {
-            Text(
-                if (captured == null) "Fit one ${n}×${n} face inside the grid"
-                else "Tap a cell to change its colour · Rotate if sideways",
+            Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                fontSize = 12.sp,
-                color = ScannerInk,
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val starting = !cameraStarted && !cameraError && captured == null
+                if (starting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = ScannerInk,
+                    )
+                }
+                Text(
+                    when {
+                        starting -> "Starting camera…"
+                        captured == null -> "Fit one ${n}×${n} face inside the grid"
+                        else -> "Tap a cell to change its colour · Rotate if sideways"
+                    },
+                    fontSize = 12.sp,
+                    color = ScannerInk,
+                )
+            }
         }
 
         val grid = captured
@@ -324,8 +353,11 @@ private fun LiveScanner(
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { capture() }) { Text("Capture") }
-                            OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                            Button(onClick = { capture() }) { Text("Capture", maxLines = 1) }
+                            TextButton(
+                                onClick = onCancel,
+                                modifier = Modifier.widthIn(min = 88.dp),
+                            ) { Text("Cancel", maxLines = 1) }
                         }
                     } else {
                         ColourCounts(grid)
@@ -339,15 +371,16 @@ private fun LiveScanner(
                             )
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             OutlinedButton(onClick = {
                                 captured = rotateGrid(grid, n)
                                 edited = edited.mapTo(HashSet()) { rotateIndex(it, n) }
                             }) {
-                                Text("Rotate")
-                            }
-                            Button(onClick = { onCaptured(grid) }, enabled = grid.all { it in 0..5 }) {
-                                Text("Use")
+                                Text("Rotate", maxLines = 1)
                             }
                             OutlinedButton(onClick = {
                                 captured = null
@@ -355,8 +388,19 @@ private fun LiveScanner(
                                 frames.frozen = false
                                 frames.clear()
                                 status = null
-                            }) { Text("Retake") }
-                            OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                            }) { Text("Retake", maxLines = 1) }
+                            TextButton(
+                                onClick = onCancel,
+                                modifier = Modifier.weight(1f).widthIn(min = 88.dp),
+                            ) { Text("Cancel", maxLines = 1) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { onCaptured(grid) },
+                            enabled = grid.all { it in 0..5 },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Use face", maxLines = 1)
                         }
                     }
                 }
@@ -435,11 +479,20 @@ private fun ScanGrid(n: Int, captured: IntArray?, edited: Set<Int>, onTap: (Int)
         }
 
         val stroke = 2.dp.toPx()
+        val edge = 5.dp.toPx()
         for (i in 0..n) {
             val line = i * cell
+            drawLine(ScannerGridShadow, Offset(line, 0f), Offset(line, size.height), edge)
+            drawLine(ScannerGridShadow, Offset(0f, line), Offset(size.width, line), edge)
             drawLine(ScannerGridInk, Offset(line, 0f), Offset(line, size.height), stroke)
             drawLine(ScannerGridInk, Offset(0f, line), Offset(size.width, line), stroke)
         }
+        drawRect(
+            color = ScannerGridShadow,
+            topLeft = Offset.Zero,
+            size = size,
+            style = Stroke(edge * 2),
+        )
         drawRect(
             color = ScannerGridInk,
             topLeft = Offset.Zero,
@@ -524,6 +577,8 @@ private class FrameWindow(private val n: Int) {
     }
 
     fun snapshot(): List<List<Rgb>> = synchronized(lock) { frames.toList() }
+
+    fun hasFrames(): Boolean = synchronized(lock) { frames.isNotEmpty() }
 
     fun clear() = synchronized(lock) { frames.clear() }
 }
