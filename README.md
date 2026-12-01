@@ -25,9 +25,10 @@ network access.
   highlight impossible states.
 - **Solve playback**: pause/resume, step forward/back, speed slider, current
   move label, highlighted step, curved turn arrow.
-- **Patterns** for every size, custom target cubes saved locally, and a
-  **training** tab with lessons, WCA-style timer (inspection, +2, DNF) and
-  local Single/Ao5/Ao12/Mo3 results.
+- **Patterns** for cubes 2×2–7×7 and the Pyraminx, with previews and
+  solve-into-target from any legal input; custom target cubes saved locally.
+- **Training** tab with verified lessons, WCA-style timer (inspection, +2, DNF,
+  tap-to-edit penalties) and local Single/Ao5/Ao12/Mo3 results.
 - **Camera sticker scanner** (CameraX) with manual correction; images never
   leave the device.
 
