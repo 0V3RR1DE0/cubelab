@@ -204,6 +204,18 @@ object Human3 {
     fun solve(input: IntArray): List<HumanPhase>? {
         if (input.size != 54) return null
         if (input.contentEquals(solved)) return emptyList()
+        val human = synchronized(SOLVER_LOCK) {
+            try {
+                solveHuman(input)
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        if (human != null) return human
+        return synchronized(SOLVER_LOCK) { fallback(input) }
+    }
+
+    private fun solveHuman(input: IntArray): List<HumanPhase>? {
         var board = input.copyOf()
         val phases = ArrayList<HumanPhase>()
 
@@ -571,5 +583,33 @@ object Human3 {
     private fun wrongUEdges(board: IntArray): Int = intArrayOf(F, R, B, L).count { side ->
         val info = edgeInfo[setOf(U, side)]!!
         info.faces.indices.any { board[info.facelets[it]] != info.faces[it] }
+    }
+
+    /**
+     * Verified fallback. Accepts the fixed-centre face-index board the app passes
+     * and also a whole-cube relabelling of it: the centres give the scheme, and
+     * the Kociemba tables solve the reduced state. Human3's teaching path can
+     * still return null or trip an internal guard, and the user must not see a
+     * failure for a legal cube.
+     */
+    private fun fallback(input: IntArray): List<HumanPhase>? {
+        if (!Kociemba.ready()) return null
+        val scheme = IntArray(6) { input[it * 9 + 4] }
+        if (scheme.any { it !in 0..5 } || scheme.toSet().size != 6) return null
+        val faceOf = IntArray(6) { -1 }
+        scheme.forEachIndexed { f, c -> faceOf[c] = f }
+        val normalized = IntArray(54)
+        for (i in 0 until 54) {
+            val c = input[i]
+            if (c !in 0..5) return null
+            normalized[i] = faceOf[c]
+        }
+        val state = decodeCubies(normalized, cube, intArrayOf(0, 1, 2, 3, 4, 5)) ?: return null
+        if (!Kociemba.isValid3(state)) return null
+        val moves = Kociemba.solveCube(state) ?: return null
+        val out = cube.apply(input, moves)
+        if (!cube.isSolved(out)) return null
+        if (scheme.contentEquals(intArrayOf(0, 1, 2, 3, 4, 5)) && !out.contentEquals(solved)) return null
+        return listOf(HumanPhase("3x3", "Kociemba", moves))
     }
 }

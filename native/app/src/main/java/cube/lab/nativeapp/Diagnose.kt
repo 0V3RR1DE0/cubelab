@@ -27,7 +27,8 @@ fun diagnoseCube(cube: Cube, colors: IntArray, n: Int): CubeIssue? {
 
     val scheme = if (n == 3) centreScheme(colors) else infer2x2Scheme(cube, colors)
     if (scheme == null) {
-        val cells = if (n == 3) IntArray(6) { it * 9 + 4 } else IntArray(0)
+        if (n == 2) return CubeIssue("Those stickers cannot make a real 2×2 cube.", IntArray(0))
+        val cells = IntArray(6) { it * 9 + 4 }
         return CubeIssue("The six centres must be different colours.", cells)
     }
     val colourToFace = IntArray(6) { -1 }

@@ -257,7 +257,18 @@ object Human2 {
     fun solve(input: IntArray): List<HumanPhase>? {
         if (input.size != 24 || !legal(input)) return null
         if (input.contentEquals(solved)) return emptyList()
+        val human = synchronized(SOLVER_LOCK) {
+            try {
+                solveHuman(input)
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        if (human != null) return human
+        return synchronized(SOLVER_LOCK) { fallback(input) }
+    }
 
+    private fun solveHuman(input: IntArray): List<HumanPhase>? {
         var board = input
         val phases = ArrayList<HumanPhase>()
 
@@ -276,5 +287,15 @@ object Human2 {
         phases.add(HumanPhase("PBL", name, moves))
 
         return if (board.contentEquals(solved)) phases else null
+    }
+
+    /** Verified last resort: the shipped corner tables always solve a legal 2x2. */
+    private fun fallback(input: IntArray): List<HumanPhase>? {
+        if (!Kociemba.ready()) return null
+        val state = decodeCubies(input, cube, intArrayOf(0, 1, 2, 3, 4, 5)) ?: return null
+        if (state.cp.toSet().size != 8 || state.co.sum() % 3 != 0) return null
+        val moves = Kociemba.solveCorners(state.cp, state.co) ?: return null
+        if (!cube.apply(input, moves).contentEquals(solved)) return null
+        return listOf(HumanPhase("2x2", "Corner solver", moves))
     }
 }

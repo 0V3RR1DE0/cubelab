@@ -127,6 +127,7 @@ class BigModel(val n: Int) {
         }
     }
 
+    @Synchronized
     fun move(name: String): MoveInfo = infoCache.getOrPut(name) { cube.move(name) }
 
     fun identity() = IntArray(total) { it }
@@ -281,25 +282,27 @@ object BigCube {
     fun solve(cube: Cube, board: IntArray): List<String>? {
         val n = cube.n
         if (n < 4) return null
-        return try {
-            val model = BigModel(n)
-            val labels = decodeLabels(model, board) ?: return null
-            val moves = solvePipeline(model, labels)
-            // verify colours
-            val out = model.apply(labels, moves)
-            for (f in 0 until 6) {
-                val base = f * model.NN
-                val c0 = BIG_HOME[out[base] / model.NN]
-                for (k in 1 until model.NN) {
-                    if (BIG_HOME[out[base + k] / model.NN] != c0) {
-                        return null
+        synchronized(SOLVER_LOCK) {
+            return try {
+                val model = BigModel(n)
+                val labels = decodeLabels(model, board) ?: return null
+                val moves = solvePipeline(model, labels)
+                // verify colours
+                val out = model.apply(labels, moves)
+                for (f in 0 until 6) {
+                    val base = f * model.NN
+                    val c0 = BIG_HOME[out[base] / model.NN]
+                    for (k in 1 until model.NN) {
+                        if (BIG_HOME[out[base + k] / model.NN] != c0) {
+                            return null
+                        }
                     }
                 }
+                if (!cube.isSolved(cube.apply(board, moves))) return null
+                moves
+            } catch (t: Throwable) {
+                null
             }
-            if (!cube.isSolved(cube.apply(board, moves))) return null
-            moves
-        } catch (t: Throwable) {
-            null
         }
     }
 

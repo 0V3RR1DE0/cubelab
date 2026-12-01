@@ -1,5 +1,6 @@
 package cube.lab.nativeapp
 
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -169,6 +170,7 @@ class Cube(val n: Int) {
 
     private val moveCache = HashMap<String, MoveInfo>()
 
+    @Synchronized
     fun move(name: String): MoveInfo {
         moveCache[name]?.let { return it }
         val spec = parseMove(name) ?: error("bad move $name")
@@ -425,7 +427,7 @@ class CubieState(
     val eo: IntArray,
 )
 
-private val cornerOrderCache = HashMap<String, IntArray>()
+private val cornerOrderCache = ConcurrentHashMap<String, IntArray>()
 
 fun cornerOrder(cube: Cube, map: CubieMap, position: Int): IntArray {
     val k = "${cube.n}:$position"
@@ -583,9 +585,44 @@ val ROTATION_SCHEMES: List<IntArray> = run {
     out
 }
 
+// Every bijection face -> colour label. A 2x2 has no fixed centres, so any of
+// the 720 relabellings can be the user's scheme; the proper rotations alone
+// reject mirrored colour arrangements.
+private val ALL_2X2_SCHEMES: List<IntArray> by lazy {
+    val out = ArrayList<IntArray>(720)
+    val a = intArrayOf(0, 1, 2, 3, 4, 5)
+    fun next(): Boolean {
+        var i = a.size - 2
+        while (i >= 0 && a[i] >= a[i + 1]) i--
+        if (i < 0) return false
+        var j = a.size - 1
+        while (a[j] <= a[i]) j--
+        val t = a[i]; a[i] = a[j]; a[j] = t
+        a.reverse(i + 1, a.size)
+        return true
+    }
+    do {
+        out.add(a.copyOf())
+    } while (next())
+    out
+}
+
 fun infer2x2Scheme(cube: Cube, colors: IntArray): IntArray? {
-    for (scheme in ROTATION_SCHEMES) {
-        if (decodeCubies(colors, cube, scheme) != null) return scheme
+    if (colors.size != 24 || colors.any { it !in 0..5 }) return null
+    val solved = IntArray(24) { it / 4 }
+    for (scheme in ALL_2X2_SCHEMES) {
+        val state = decodeCubies(colors, cube, scheme) ?: continue
+        if (state.cp.toSet().size != 8 || state.co.sum() % 3 != 0) continue
+        val faceOf = IntArray(6) { -1 }
+        scheme.forEachIndexed { f, c -> faceOf[c] = f }
+        if (faceOf.any { it < 0 }) continue
+        val faceBoard = IntArray(24) { faceOf[colors[it]] }
+        val phases = try {
+            Human2.solve(faceBoard)
+        } catch (t: Throwable) {
+            null
+        } ?: continue
+        if (cube.apply(faceBoard, phases.flatMap { it.moves }).contentEquals(solved)) return scheme
     }
     return null
 }

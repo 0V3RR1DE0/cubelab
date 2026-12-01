@@ -22,6 +22,7 @@ object Kociemba {
     private val PHASE2_MOVES = intArrayOf(0, 1, 2, 3, 4, 5, 13, 16, 7, 10)
     private val PHASE2_FACES = IntArray(10) { MOVE_FACE[PHASE2_MOVES[it]] }
 
+    @Volatile
     private var tables: Tables? = null
 
     class Tables(
@@ -210,14 +211,14 @@ object Kociemba {
 
     // ------------------------------------------------------------ searching
 
-    private var nodes = 0L
-
     // Phase 1 and phase 2 only return null when this budget runs out: any legal
-    // 3x3 state is within 14 phase-1 and 18 phase-2 moves, so the search always
-    // succeeds if it is allowed to finish. 40M cut off legal states whose only
-    // solutions are deep in phase 2 (the reduced big-cube "pure corner swap" is
-    // 16 phase-2 moves and needs ~80M nodes), so keep enough headroom for those.
+    // 3x3 state is within 14 phase-1 and 18 phase-2 moves. 40M cut off states
+    // whose only solutions are deep in phase 2 (the reduced big-cube "pure
+    // corner swap" is 16 phase-2 moves and needs ~80M nodes), so keep headroom.
+    // If even this is not enough, solveCube retries with alternative phase-1
+    // orderings and one-move detours under a shared retry budget.
     private val nodeLimit = 150_000_000L
+    private val retryNodeLimit = 120_000_000L
 
     private fun allowed(lastFace: Int, face: Int): Boolean {
         if (lastFace < 0) return true
@@ -226,17 +227,32 @@ object Kociemba {
         return true
     }
 
-    private fun searchPhase1(tw0: Int, fl0: Int, sl0: Int, maxDepth: Int): IntArray? {
+    private val DEFAULT_ORDER = IntArray(18) { it }
+    private val DEFAULT_PHASE2_ORDER = IntArray(10) { it }
+
+    // A shared budget lets a retry attempt stop before overrunning the call.
+    // null means the generous per-depth nodeLimit applies on its own.
+    private fun searchPhase1(
+        tw0: Int,
+        fl0: Int,
+        sl0: Int,
+        maxDepth: Int,
+        order: IntArray = DEFAULT_ORDER,
+        budget: LongArray? = null,
+    ): IntArray? {
         val t = tables ?: return null
         val path = IntArray(maxDepth + 1)
         var len = 0
+        var nodes = 0L
         lateinit var dfs: (Int, Int, Int, Int, Int) -> Boolean
         dfs = fun(tw: Int, fl: Int, sl: Int, depth: Int, lastFace: Int): Boolean {
-            if (++nodes > nodeLimit) return false
+            val limit = if (budget == null) nodeLimit else minOf(nodeLimit, maxOf(0L, budget[0]))
+            if (++nodes > limit) return false
             val h = maxOf(b(t.pruneTwistSlice, tw * N_SLICE + sl), b(t.pruneFlipSlice, fl * N_SLICE + sl))
             if (h > depth) return false
             if (depth == 0) return tw == 0 && fl == 0 && sl == 0
-            for (m in 0 until 18) {
+            for (oi in 0 until 18) {
+                val m = order[oi]
                 val face = MOVE_FACE[m]
                 if (!allowed(lastFace, face)) continue
                 val ntw = s(t.twistMove, tw * 18 + m)
@@ -249,25 +265,37 @@ object Kociemba {
             return false
         }
         for (depth in 0..maxDepth) {
+            if (budget != null && budget[0] <= 0) return null
             len = 0
             nodes = 0
             if (dfs(tw0, fl0, sl0, depth, -1)) return path.copyOf(len)
+            if (budget != null) budget[0] -= nodes
             if (nodes > nodeLimit) return null
         }
         return null
     }
 
-    private fun searchPhase2(cp0: Int, ep0: Int, sp0: Int, maxDepth: Int): IntArray? {
+    private fun searchPhase2(
+        cp0: Int,
+        ep0: Int,
+        sp0: Int,
+        maxDepth: Int,
+        order: IntArray = DEFAULT_PHASE2_ORDER,
+        budget: LongArray? = null,
+    ): IntArray? {
         val t = tables ?: return null
         val path = IntArray(maxDepth + 1)
         var len = 0
+        var nodes = 0L
         lateinit var dfs: (Int, Int, Int, Int, Int) -> Boolean
         dfs = fun(cp: Int, ep: Int, sp: Int, depth: Int, lastFace: Int): Boolean {
-            if (++nodes > nodeLimit) return false
+            val limit = if (budget == null) nodeLimit else minOf(nodeLimit, maxOf(0L, budget[0]))
+            if (++nodes > limit) return false
             val h = maxOf(b(t.pruneCpSp, cp * N_SLICE_PERM + sp), b(t.pruneEp8Sp, ep * N_SLICE_PERM + sp))
             if (h > depth) return false
             if (depth == 0) return cp == 0 && ep == 0 && sp == 0
-            for (k in 0 until 10) {
+            for (oi in 0 until 10) {
+                val k = order[oi]
                 val face = PHASE2_FACES[k]
                 if (!allowed(lastFace, face)) continue
                 val ncp = s(t.cpMove, cp * 10 + k)
@@ -280,9 +308,11 @@ object Kociemba {
             return false
         }
         for (depth in 0..maxDepth) {
+            if (budget != null && budget[0] <= 0) return null
             len = 0
             nodes = 0
             if (dfs(cp0, ep0, sp0, depth, -1)) return path.copyOf(len)
+            if (budget != null) budget[0] -= nodes
             if (nodes > nodeLimit) return null
         }
         return null
@@ -298,7 +328,7 @@ object Kociemba {
         return s
     }
 
-    private val moveStateCache = HashMap<Int, List<CubieState>>()
+    private val moveStateCache = java.util.concurrent.ConcurrentHashMap<Int, List<CubieState>>()
 
     private fun cubeMoveState(cube: Cube, info: MoveInfo): CubieState {
         val list = moveStateCache.getOrPut(cube.n) {
@@ -333,29 +363,68 @@ object Kociemba {
         return (permParity(s.cp) xor permParity(s.ep)) == 0
     }
 
-    /** Returns move names, or null if the state cannot be solved. */
-    fun solveCube(state: CubieState): List<String>? {
-        if (!ready()) return null
-        if (!isValid3(state)) return null
-        if (isSolvedState(state)) return emptyList()
+    private fun solveOnce(
+        state: CubieState,
+        phase1Order: IntArray,
+        phase2Order: IntArray,
+        budget: LongArray?,
+    ): List<String>? {
         val tw0 = twistOf(state.co)
         val fl0 = flipOf(state.eo)
         val sl0 = sliceOf(state.ep)
-        val p1 = searchPhase1(tw0, fl0, sl0, 14) ?: return null
+        val p1 = searchPhase1(tw0, fl0, sl0, 14, phase1Order, budget) ?: return null
         val names1 = p1.map { MOVE_NAMES[it] }
         val mid = applyMoves(state, names1)
         val cp1 = permRank(mid.cp)
         val ep1 = permRank(mid.ep.copyOfRange(0, 8))
         val sp1 = permRank(IntArray(4) { mid.ep[8 + it] - 8 })
-        val p2 = searchPhase2(cp1, ep1, sp1, 18) ?: return null
+        val p2 = searchPhase2(cp1, ep1, sp1, 18, phase2Order, budget) ?: return null
         val names2 = p2.map { MOVE_NAMES[PHASE2_MOVES[it]] }
         val all = names1 + names2
         if (!isSolvedState(applyMoves(state, all))) return null
         return all
     }
 
+    /** Returns move names, or null if the state cannot be solved. */
+    fun solveCube(state: CubieState): List<String>? = solveCube(state, nodeLimit, retryNodeLimit)
+
+    /**
+     * Same solver with explicit budgets, so tests can force the first attempt to
+     * fail and still exercise the retry path.
+     */
+    internal fun solveCube(state: CubieState, firstLimit: Long, retryLimit: Long): List<String>? {
+        if (!ready()) return null
+        if (!isValid3(state)) return null
+        if (isSolvedState(state)) return emptyList()
+        synchronized(SOLVER_LOCK) {
+            val firstBudget = if (firstLimit >= nodeLimit) null else longArrayOf(firstLimit)
+            solveOnce(state, DEFAULT_ORDER, DEFAULT_PHASE2_ORDER, firstBudget)
+                ?.let { return it }
+            // A hard phase-2 state can depend on which phase-1 solution the search
+            // happens to find first. Retry with other orderings, then with a
+            // one-move detour, all under one shared retry budget and verified.
+            val budget = longArrayOf(retryLimit)
+            for (shift in intArrayOf(3, 6, 9, 12, 15)) {
+                val order = IntArray(18) { (it + shift) % 18 }
+                solveOnce(state, order, DEFAULT_PHASE2_ORDER, budget)?.let { return it }
+            }
+            solveOnce(state, IntArray(18) { 17 - it }, IntArray(10) { 9 - it }, budget)?.let { return it }
+            for (m in 0 until 18) {
+                if (budget[0] <= 0) break
+                val detour = applyMoves(state, listOf(MOVE_NAMES[m]))
+                val seq = solveOnce(detour, DEFAULT_ORDER, DEFAULT_PHASE2_ORDER, budget) ?: continue
+                val all = listOf(MOVE_NAMES[m]) + seq
+                if (isSolvedState(applyMoves(state, all))) return all
+            }
+            return null
+        }
+    }
+
     /** 2x2: solve corners only, greedy on the shipped tables. */
-    fun solveCorners(cp0: IntArray, co0: IntArray): List<String>? {
+    fun solveCorners(cp0: IntArray, co0: IntArray): List<String>? =
+        synchronized(SOLVER_LOCK) { solveCornersLocked(cp0, co0) }
+
+    private fun solveCornersLocked(cp0: IntArray, co0: IntArray): List<String>? {
         if (!ready()) return null
         if (co0.sum() % 3 != 0) return null
         if (cp0.toSet().size != 8) return null
