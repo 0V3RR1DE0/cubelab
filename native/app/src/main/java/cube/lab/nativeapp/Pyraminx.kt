@@ -446,7 +446,9 @@ object Pyraminx {
 
     data class Result(val moves: List<String>? = null, val error: String? = null)
 
-    fun solve(userColors: IntArray): Result {
+    fun solve(userColors: IntArray): Result = synchronized(SOLVER_LOCK) { solveLocked(userColors) }
+
+    private fun solveLocked(userColors: IntArray): Result {
         val painted = userColors.count { it >= 0 }
         if (painted != 36) return Result(error = "Paint all 36 stickers first.")
         val counts = HashMap<Int, Int>()

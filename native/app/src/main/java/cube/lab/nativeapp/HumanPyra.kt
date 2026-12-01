@@ -64,6 +64,18 @@ object HumanPyra {
 
     fun solve(input: IntArray): List<HumanPhase>? {
         if (input.size != 36) return null
+        val human = synchronized(SOLVER_LOCK) {
+            try {
+                solveHuman(input)
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        if (human != null) return human
+        return synchronized(SOLVER_LOCK) { fallback(input) }
+    }
+
+    private fun solveHuman(input: IntArray): List<HumanPhase>? {
         val counts = HashMap<Int, Int>()
         for (c in input) counts[c] = (counts[c] ?: 0) + 1
         if (counts.size != FACE_COUNT || counts.values.any { it != 9 }) return null
@@ -285,5 +297,17 @@ object HumanPyra {
         var out = board
         for (k in keys) out = Pyraminx.applyPerm(out, Pyraminx.moves[k]!!.perm)
         return out
+    }
+
+    /** Verified last resort: the exact BFS solver always handles a legal Pyraminx. */
+    private fun fallback(input: IntArray): List<HumanPhase>? {
+        val result = try {
+            Pyraminx.solve(input)
+        } catch (t: Throwable) {
+            null
+        } ?: return null
+        val moves = result.moves ?: return null
+        if (!Pyraminx.isSolved(apply(input, moves))) return null
+        return listOf(HumanPhase("Pyraminx", "BFS", moves))
     }
 }

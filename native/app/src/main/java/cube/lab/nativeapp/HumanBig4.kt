@@ -35,17 +35,19 @@ object HumanBig4 {
      */
     fun solve(cube: Cube, board: IntArray): List<HumanPhase>? {
         if (cube.n != N || board.size != TOTAL) return null
-        // A HOME-scheme board is used as-is; only an unusual relabelled scheme
-        // needs the corner-based remap.
-        val mapped = if (BigCube.decodeLabels(model, board) != null) {
-            board
-        } else {
-            BigCube.inferHomeBoard(cube, board) ?: return null
-        }
-        return try {
-            solveMapped(cube, mapped)
-        } catch (t: Throwable) {
-            null
+        synchronized(SOLVER_LOCK) {
+            // A HOME-scheme board is used as-is; only an unusual relabelled scheme
+            // needs the corner-based remap.
+            val mapped = if (BigCube.decodeLabels(model, board) != null) {
+                board
+            } else {
+                BigCube.inferHomeBoard(cube, board) ?: return null
+            }
+            return try {
+                solveMapped(cube, mapped)
+            } catch (t: Throwable) {
+                null
+            }
         }
     }
 
