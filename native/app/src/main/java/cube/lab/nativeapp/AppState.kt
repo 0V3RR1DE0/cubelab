@@ -60,6 +60,9 @@ const val FACE_ORDER_STR = "U F R B L D"
 val FACE_ORDER = intArrayOf(0, 2, 4, 3, 5, 1)
 val FACE_NAMES = arrayOf("Up", "Down", "Front", "Back", "Right", "Left")
 
+/** Pyraminx faces in the order the input screen walks them: U, L, R, B. */
+val PYRA_UI_ORDER = intArrayOf(3, 1, 2, 0)
+
 private val FACE_VIEW = arrayOf(
     0f to (PI / 2).toFloat(),
     0f to (-PI / 2).toFloat(),
@@ -105,6 +108,8 @@ class AppState(private val context: Context) {
     var target by mutableStateOf<IntArray?>(null)
     var targetName by mutableStateOf("")
     private var targetAlg: List<String> = emptyList()
+    /** Sticky "already solved" feedback, so a zero-move solve never looks like a dead tap. */
+    var solvedNotice by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
     var pickerN by mutableIntStateOf(3)
     var pickerOptions by mutableStateOf<List<PatternOption>>(emptyList())
@@ -248,7 +253,7 @@ class AppState(private val context: Context) {
         openCube(n0)
         phase = Phase.Pattern
         customMode = true
-        notify("Paint the solved state of your custom ${n0}×$n0.")
+        notify("Design a solved cube: paint the solved state of your custom ${n0}×$n0.")
     }
 
     fun startCustom(c: CustomCube) {
@@ -263,6 +268,7 @@ class AppState(private val context: Context) {
     fun openCube(id: Int) {
         customMode = false
         issue = null
+        solvedNotice = null
         highlight = emptySet()
         playJob?.cancel()
         viewJob?.cancel()
@@ -358,11 +364,12 @@ class AppState(private val context: Context) {
         pyraStepping = false
         pyraDone = false
         pyraAnim = null
-        pyraStep = 0
+        solvedNotice = null
+        pyraStep = PYRA_UI_ORDER[0]
         pyraPlayIndex = 0
         pyraCurrentStep = -1
         pyraGoal = null
-        val view = pyraFaceView(0)
+        val view = pyraFaceView(pyraStep)
         yaw = view.first
         pitch = view.second
         scope.launch { withContext(Dispatchers.Default) { Pyraminx.buildDistances() } }
@@ -389,6 +396,9 @@ class AppState(private val context: Context) {
         return true
     }
 
+    /** Copy of the Pyraminx target board for the persistent preview, if any. */
+    fun pyraTargetPreview(): IntArray? = pyraTarget?.copyOf()
+
     fun pyraFaceView(face: Int): Pair<Float, Float> {
         val n = Pyraminx.faces[face.coerceIn(0, 3)].normal
         val yaw = atan2(-n[0], n[2])
@@ -405,13 +415,14 @@ class AppState(private val context: Context) {
     }
 
     fun nextPyraFace() {
-        if (pyraStep >= 3) return
-        if (!pyraFaceDone(pyraStep)) return
-        selectPyraFace(pyraStep + 1)
+        val at = PYRA_UI_ORDER.indexOf(pyraStep)
+        if (at < 0 || at >= PYRA_UI_ORDER.lastIndex) return
+        selectPyraFace(PYRA_UI_ORDER[at + 1])
     }
 
     fun prevPyraFace() {
-        if (pyraStep > 0) selectPyraFace(pyraStep - 1)
+        val at = PYRA_UI_ORDER.indexOf(pyraStep)
+        if (at > 0) selectPyraFace(PYRA_UI_ORDER[at - 1])
     }
 
     fun pyraUsed(colour: Int): Int = pyraBoard.count { it == colour }
@@ -419,6 +430,7 @@ class AppState(private val context: Context) {
     fun pyraRemaining(colour: Int): Int = (9 - pyraUsed(colour)).coerceAtLeast(0)
 
     private fun afterPyraPaint() {
+        solvedNotice = null
         if (pyraRemaining(pyraSelected) == 0) {
             val next = (0 until 4).firstOrNull { pyraRemaining(it) > 0 }
             if (next != null) pyraSelected = next
@@ -445,6 +457,7 @@ class AppState(private val context: Context) {
 
     fun paintPyra(cell: Int) {
         cancelPyraSolve()
+        solvedNotice = null
         if (pyraSolution != null) {
             playJob?.cancel()
             pyraPlaying = false
@@ -471,6 +484,7 @@ class AppState(private val context: Context) {
 
     fun autofillPyraminx() {
         cancelPyraSolve()
+        solvedNotice = null
         if (pyraSolution != null) {
             playJob?.cancel()
             pyraPlaying = false
@@ -489,6 +503,7 @@ class AppState(private val context: Context) {
 
     fun clearPyraminx() {
         cancelPyraSolve()
+        solvedNotice = null
         playJob?.cancel()
         pyraPlaying = false
         pyraStepping = false
@@ -498,7 +513,7 @@ class AppState(private val context: Context) {
         pyraAnim = null
         pyraBoard = IntArray(36) { -1 }
         pyraSelectedCell = null
-        selectPyraFace(0)
+        selectPyraFace(PYRA_UI_ORDER[0])
     }
 
     fun solvePyraminx() {
@@ -507,6 +522,7 @@ class AppState(private val context: Context) {
             notify("Paint all 36 stickers first.")
             return
         }
+        solvedNotice = null
         val input = pyraBoard.copyOf()
         val wantedTarget = pyraTarget?.copyOf()
         val wantedMoves = pyraTargetMoves
@@ -549,10 +565,13 @@ class AppState(private val context: Context) {
                 return@launch
             }
             if (out.phases.isEmpty() && out.extra.isEmpty()) {
-                notify(
-                    if (wantedTarget != null) "Already at ${wantedName.ifEmpty { "that pattern" }}."
-                    else "This Pyraminx is already solved.",
-                )
+                val text = if (wantedTarget != null) {
+                    "Already at ${wantedName.ifEmpty { "that pattern" }} — no moves needed."
+                } else {
+                    "Already solved — no moves needed."
+                }
+                solvedNotice = text
+                notify(text)
                 return@launch
             }
             val steps = withContext(Dispatchers.Default) {
@@ -761,6 +780,7 @@ class AppState(private val context: Context) {
         selected = 0
         solution = null
         anim = null
+        solvedNotice = null
         yaw = FACE_VIEW[FACE_ORDER[0]].first
         pitch = FACE_VIEW[FACE_ORDER[0]].second
         screen = Screen.Cube
@@ -778,6 +798,7 @@ class AppState(private val context: Context) {
         playing = false
         solution = null
         anim = null
+        solvedNotice = null
         scannerOpen = false
         screen = Screen.Home
     }
@@ -800,6 +821,7 @@ class AppState(private val context: Context) {
 
     private fun afterPaint() {
         issue = null
+        solvedNotice = null
         highlight = emptySet()
         if (n <= 3 && allDone()) {
             val d = diagnoseCube(cube, board, n)
@@ -908,6 +930,7 @@ class AppState(private val context: Context) {
     fun clearBoard() {
         cancelSolve()
         issue = null
+        solvedNotice = null
         highlight = emptySet()
         playJob?.cancel()
         playing = false
@@ -928,12 +951,9 @@ class AppState(private val context: Context) {
     }
 
     fun nextFace() {
-        if (step == 5) {
-            if (phase == Phase.Pattern) checkPattern()
-            return
-        }
-        if (!faceDone(face)) return
-        selectStep(step + 1)
+        // Navigation is free (the face tabs already jump anywhere); Solve still
+        // requires every face, so order validation stays where it matters.
+        if (step < 5) selectStep(step + 1)
     }
 
     fun prevFace() {
@@ -967,6 +987,7 @@ class AppState(private val context: Context) {
 
     fun checkPattern() {
         if (phase != Phase.Pattern || !allDone()) return
+        solvedNotice = null
         val nn = n
         val draft = board.copyOf()
         if (customMode) {
@@ -1044,6 +1065,7 @@ class AppState(private val context: Context) {
             return
         }
         issue = null
+        solvedNotice = null
         highlight = emptySet()
         val wantedTarget = target?.copyOf()
         val wantedAlg = targetAlg
@@ -1144,7 +1166,13 @@ class AppState(private val context: Context) {
                 return@launch
             }
             if (result.moves.isEmpty()) {
-                notify(if (wantedTarget != null) "Already at that pattern." else "This cube is already solved.")
+                val text = if (wantedTarget != null) {
+                    "Already at that pattern — no moves needed."
+                } else {
+                    "Already solved — no moves needed."
+                }
+                solvedNotice = text
+                notify(text)
                 return@launch
             }
             var steps = result.steps ?: withContext(Dispatchers.Default) {

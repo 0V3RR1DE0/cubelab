@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,8 +38,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,7 +58,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -65,10 +70,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -82,6 +94,15 @@ private val Muted = Color(0xFF93A0B8)
 private val Line = Color(0x1AFFFFFF)
 private val Good = Color(0xFF9FE6B4)
 private val Bad = Color(0xFFFFC9CC)
+
+private val COLOUR_NAMES = arrayOf("Yellow", "Green", "Red", "Blue", "White", "Orange")
+private val PYRA_FACE_LONG = arrayOf("Back", "Left", "Right", "Up")
+private fun colourName(index: Int): String =
+    COLOUR_NAMES.getOrNull(index) ?: "Unknown"
+
+private fun cellDescription(face: Int, row: Int, col: Int, value: Int): String =
+    "${FACE_NAMES[face]} face row ${row + 1} column ${col + 1}, " +
+        if (value < 0) "empty" else colourName(value).lowercase(Locale.US)
 
 class MainActivity : ComponentActivity() {
     private lateinit var state: AppState
@@ -173,7 +194,15 @@ private fun HomeScreen(state: AppState) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Text("CubeLab.", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEEF2FF))
-                Text("Input a puzzle, then solve it.", color = Muted, fontSize = 13.sp)
+                Text(
+                    when (state.homeTab) {
+                        0 -> "Input a puzzle, then solve it."
+                        1 -> "Pick a target pattern, then solve into it."
+                        else -> "Learn a method, then time your solves."
+                    },
+                    color = Muted,
+                    fontSize = 13.sp,
+                )
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Tab("Solver", state.homeTab == 0) { state.homeTab = 0 }
                     Tab("Patterns", state.homeTab == 1) { state.homeTab = 1 }
@@ -301,15 +330,30 @@ private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
         shape = RoundedCornerShape(11.dp),
         color = if (selected) Color(0x336EA8FF) else Color.Transparent,
         border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-        modifier = Modifier.clickable { onClick() },
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .semantics {
+                contentDescription = "$label tab"
+                stateDescription = if (selected) "Selected" else "Not selected"
+            },
     ) {
-        Text(
-            label,
+        Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color(0xFFCFE0FF) else Muted,
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selected) {
+                // A non-colour cue for the active tab.
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFEEF2FF)))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Color(0xFFCFE0FF) else Muted,
+            )
+        }
     }
 }
 
@@ -356,7 +400,7 @@ private fun PickerScreen(state: AppState) {
             Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleButton("←") { state.goHome() }
+            CircleButton("←", "Back to home") { state.goHome() }
             Column(Modifier.padding(start = 12.dp)) {
                 Text("Cube ${state.pickerN}×${state.pickerN}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text("Pick a target pattern", color = Muted, fontSize = 12.sp)
@@ -462,7 +506,7 @@ private fun PyraPickerScreen(state: AppState) {
             Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleButton("←") { state.goHome() }
+            CircleButton("←", "Back to home") { state.goHome() }
             Column(Modifier.padding(start = 12.dp)) {
                 Text("Pyraminx", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text("Pick a target pattern", color = Muted, fontSize = 12.sp)
@@ -504,18 +548,25 @@ private fun PyraPatternCard(option: PatternOption, onClick: () -> Unit) {
 
 @Composable
 private fun CubeScreen(state: AppState) {
+    // System Back closes an open solution panel and keeps the input behind it.
+    BackHandler(enabled = state.solution != null) { state.closeSolution() }
     val title = if (state.n == 1) "Cube 1×1" else "Cube ${state.n}×${state.n}"
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleButton("←") { state.goHome() }
+            CircleButton("←", "Back to home") { state.goHome() }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                val status = state.issue ?: state.solvedNotice ?: hint(state)
                 Text(
-                    state.issue ?: hint(state),
-                    color = if (state.issue != null) Bad else Muted,
+                    status,
+                    color = when {
+                        state.issue != null -> Bad
+                        state.solvedNotice != null -> Good
+                        else -> Muted
+                    },
                     fontSize = 11.5.sp,
                     maxLines = if (state.issue != null) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
@@ -543,6 +594,9 @@ private fun CubeScreen(state: AppState) {
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .semantics {
+                    contentDescription = "Cube view. Drag to rotate, pinch to zoom."
+                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -603,6 +657,30 @@ private fun CubeScreen(state: AppState) {
                     )
                 }
             }
+            val targetBoard = state.target
+            if (targetBoard != null && state.phase == Phase.Input) {
+                // Persistent goal preview: the target stays visible while painting.
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .semantics {
+                            contentDescription = "Target pattern: ${state.targetName}"
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Surface(
+                        color = Color(0xCC11151F),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+                    ) {
+                        Canvas(Modifier.size(54.dp).padding(4.dp)) {
+                            renderer.draw(this, targetBoard, -0.62, 0.5, null)
+                        }
+                    }
+                    Text("Target", fontSize = 9.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
         }
 
         if (state.solution == null) {
@@ -618,8 +696,13 @@ private fun hint(state: AppState): String {
     val painted = state.paintedCount()
     val total = state.totalCells
     return when {
-        state.phase == Phase.Pattern ->
-            if (painted == total) "Pattern complete — press Check." else "Designing pattern · $painted/$total"
+        state.phase == Phase.Pattern -> when {
+            painted == total ->
+                if (state.customMode) "Cube designed — press Save cube."
+                else "Pattern complete — press Check."
+            state.customMode -> "Design a solved cube · $painted/$total · tap a cell"
+            else -> "Designing pattern · $painted/$total"
+        }
         painted == total && state.n <= 7 -> "All sides input — hit Solve."
         painted == total -> "Input complete · solver supports 1×1–7×7"
         else -> "${FACE_NAMES[state.face]} · $painted/$total · tap a cell"
@@ -631,7 +714,7 @@ private fun GuidePanel(state: AppState) {
     Surface(color = Panel, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircleButton("‹") { state.prevFace() }
+                CircleButton("‹", "Previous face") { state.prevFace() }
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Text(
                         "Face ${state.step + 1} of 6 · ${FACE_NAMES[state.face]}",
@@ -640,6 +723,7 @@ private fun GuidePanel(state: AppState) {
                     )
                     Text(
                         when {
+                            state.phase == Phase.Pattern && state.customMode -> "Design a solved cube"
                             state.phase == Phase.Pattern -> "Designing the target pattern"
                             state.target != null -> "Input your cube · goal ${state.targetName}"
                             else -> "Input your cube"
@@ -654,23 +738,29 @@ private fun GuidePanel(state: AppState) {
                     onClick = { state.openScanner() },
                     enabled = state.n in 2..7 && state.phase == Phase.Input && !state.solving,
                 ) { Text("Scan", fontSize = 12.sp, color = Color(0xFF8BC4FF)) }
+                val checkHere = state.step == 5 && state.phase == Phase.Pattern
                 Button(
                     onClick = {
-                        if (state.step == 5 && state.phase == Phase.Pattern) state.checkPattern()
-                        else state.nextFace()
+                        if (checkHere) state.checkPattern() else state.nextFace()
                     },
-                    enabled = state.faceDone(state.face) &&
-                        !(state.step == 5 && state.phase == Phase.Input) &&
-                        !state.solving,
+                    enabled = if (checkHere) {
+                        state.allDone() && !state.solving
+                    } else {
+                        state.step < 5 && !state.solving
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0x336EA8FF), contentColor = Color(0xFFCFE0FF)),
                     shape = RoundedCornerShape(11.dp),
                 ) {
                     Text(
                         when {
-                            state.step == 5 && state.phase == Phase.Pattern -> if (state.solving) "Checking…" else "Check"
-                            else -> "Next"
+                            checkHere && state.solving ->
+                                if (state.customMode) "Saving…" else "Checking…"
+                            checkHere ->
+                                if (state.customMode) "Save cube" else "Check"
+                            else -> "Next face"
                         },
                         fontSize = 12.sp,
+                        maxLines = 1,
                     )
                 }
             }
@@ -690,7 +780,15 @@ private fun GuidePanel(state: AppState) {
                             1.dp,
                             if (active) Color(0x806EA8FF) else Line,
                         ),
-                        modifier = Modifier.weight(1f).clickable { state.selectStep(i) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = active, role = Role.Tab) { state.selectStep(i) }
+                            .semantics {
+                                contentDescription = "${FACE_NAMES[f]} face" +
+                                    if (done) ", complete" else ", empty cells"
+                                stateDescription = if (active) "Selected" else "Not selected"
+                            },
                     ) {
                         Column(
                             Modifier.padding(vertical = 5.dp),
@@ -699,7 +797,7 @@ private fun GuidePanel(state: AppState) {
                             Text(
                                 FACE_KEYS[f],
                                 fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
                                 color = if (active) Color(0xFFEEF2FF) else Muted,
                             )
                             Text(
@@ -721,7 +819,7 @@ private fun GuidePanel(state: AppState) {
 private fun FaceGrid(state: AppState) {
     val n = state.n
     val gap = 3.dp
-    val maxCell = 40.dp
+    val maxCell = if (n <= 4) 48.dp else 40.dp
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             for (r in 0 until n) {
@@ -747,6 +845,15 @@ private fun FaceGrid(state: AppState) {
                                     },
                                     RoundedCornerShape(4.dp),
                                 )
+                                .semantics {
+                                    contentDescription = cellDescription(state.face, r, c, v)
+                                    stateDescription = when {
+                                        cell in state.highlight -> "Needs attention"
+                                        cell == state.selectedCell -> "Selected"
+                                        v < 0 -> "Empty"
+                                        else -> "${colourName(v)} sticker"
+                                    }
+                                }
                                 .clickable { state.paint(cell) },
                         )
                     }
@@ -759,25 +866,53 @@ private fun FaceGrid(state: AppState) {
 
 @Composable
 private fun Dock(state: AppState) {
+    var confirmClear by remember { mutableStateOf(false) }
     Surface(color = Panel2, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 for (i in 0 until 6) {
                     val remaining = state.remaining(i)
                     val selected = state.selected == i
+                    val available = remaining > 0
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             Modifier
-                                .size(38.dp)
-                                .alpha(if (remaining == 0) 0.5f else 1f)
+                                .size(48.dp)
+                                .alpha(if (available) 1f else 0.4f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(paletteColor(i))
                                 .then(
                                     if (selected) Modifier.border(2.dp, Color(0xFFEEF2FF), RoundedCornerShape(12.dp))
                                     else Modifier.border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp)),
                                 )
-                                .clickable { state.selectColour(i) },
-                        )
+                                .selectable(
+                                    selected = selected,
+                                    enabled = available,
+                                    role = Role.RadioButton,
+                                ) { state.selectColour(i) }
+                                .semantics {
+                                    contentDescription = "${colourName(i)}, $remaining remaining"
+                                    stateDescription = when {
+                                        !available -> "Used up"
+                                        selected -> "Selected"
+                                        else -> "Not selected"
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected && available) {
+                                Text(
+                                    "✓",
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xCC0A0E16),
+                                )
+                            }
+                        }
                         Text(
                             "$remaining",
                             modifier = Modifier.padding(top = 2.dp),
@@ -794,28 +929,76 @@ private fun Dock(state: AppState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedButton(
-                    onClick = { state.clearBoard() },
+                    onClick = { confirmClear = true },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Muted),
-                ) { Text("Clear", fontSize = 13.sp) }
-                Spacer(Modifier.width(6.dp))
+                ) { Text("Clear all", fontSize = 12.sp, maxLines = 1) }
+                Spacer(Modifier.width(4.dp))
                 TextButton(
                     onClick = { state.autofill() },
                     enabled = state.paintedCount() < state.totalCells && !state.filling,
-                ) { Text(if (state.filling) "Filling…" else "Fill rest", fontSize = 12.sp, color = Muted) }
-                Spacer(Modifier.width(6.dp))
-                if (state.n <= 7 && state.phase == Phase.Input) {
+                ) {
+                    Text(
+                        if (state.filling) "Filling…" else "Fill all faces",
+                        fontSize = 12.sp,
+                        color = Muted,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                if (state.phase == Phase.Pattern) {
+                    Button(
+                        onClick = { state.checkPattern() },
+                        enabled = state.allDone() && !state.solving,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                    ) {
+                        Text(
+                            when {
+                                state.solving -> if (state.customMode) "Saving…" else "Checking…"
+                                state.customMode -> "Save cube"
+                                else -> "Check"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                } else if (state.n <= 7) {
                     Button(
                         onClick = { state.solve() },
                         enabled = state.allDone() && !state.solving,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
                     ) {
-                        Text(if (state.solving) "Solving…" else "Solve", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (state.solving) "Solving…" else "Solve",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
         }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear all stickers?") },
+            text = { Text("This removes every colour you have painted on this cube.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    state.clearBoard()
+                }) { Text("Clear all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Keep painting") }
+            },
+            containerColor = Panel,
+            titleContentColor = Color(0xFFEEF2FF),
+            textContentColor = Muted,
+        )
     }
 }
 
@@ -828,6 +1011,9 @@ private fun SolutionPanel(state: AppState) {
     LaunchedEffect(state.currentStep) {
         if (state.currentStep >= 0) listState.animateScrollToItem(state.currentStep)
     }
+    val total = sol.steps.size
+    val position = if (state.currentStep >= 0) state.currentStep + 1 else state.playIndex.coerceAtMost(total)
+    val speedText = String.format(Locale.US, "%.1f×", state.speed)
     Surface(color = Panel, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -838,43 +1024,45 @@ private fun SolutionPanel(state: AppState) {
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (state.currentStep >= 0) "Now: ${sol.steps[state.currentStep].label}" else "${sol.steps.size} moves",
+                        "Step $position of $total",
                         fontSize = 11.5.sp,
                         color = if (state.currentStep >= 0) Color(0xFF8BC4FF) else Muted,
                     )
                     val phase = sol.steps.getOrNull(if (state.currentStep >= 0) state.currentStep else state.playIndex)?.phase
-                    if (!phase.isNullOrEmpty()) {
-                        Text(phase, fontSize = 10.5.sp, color = Muted, maxLines = 1)
+                    val detail = when {
+                        state.currentStep >= 0 -> "Now: ${sol.steps[state.currentStep].label}"
+                        !phase.isNullOrEmpty() -> phase
+                        else -> "$total moves"
                     }
+                    Text(detail, fontSize = 10.5.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(
                     onClick = { state.stepBackward() },
                     enabled = !state.playing && !state.stepping && state.playIndex > 0,
+                    modifier = Modifier.semantics { contentDescription = "Previous move" },
                 ) { Text("◀", fontSize = 15.sp, color = Color(0xFFCFE0FF)) }
                 TextButton(
                     onClick = { state.stepForward() },
-                    enabled = !state.playing && !state.stepping && state.playIndex < sol.steps.size,
+                    enabled = !state.playing && !state.stepping && state.playIndex < total,
+                    modifier = Modifier.semantics { contentDescription = "Next move" },
                 ) { Text("▶", fontSize = 15.sp, color = Color(0xFFCFE0FF)) }
                 Button(
                     onClick = { state.play() },
                     shape = RoundedCornerShape(11.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0x336EA8FF), contentColor = Color(0xFFCFE0FF)),
                 ) {
-                    Text(
-                        when {
-                            state.playing -> "Pause"
-                            state.playIndex == 0 && !state.solutionDone -> "Solve"
-                            else -> "Play"
-                        },
-                        fontSize = 12.sp,
-                    )
+                    Text(if (state.playing) "Pause" else "Play", fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(6.dp))
-                TextButton(onClick = { state.closeSolution() }) { Text("×", fontSize = 20.sp, color = Muted) }
+                TextButton(
+                    onClick = { state.closeSolution() },
+                    modifier = Modifier.semantics { contentDescription = "Close solution" },
+                ) { Text("×", fontSize = 20.sp, color = Muted) }
             }
             LazyRow(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 state = listState,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(sol.steps) { i, step ->
@@ -883,7 +1071,12 @@ private fun SolutionPanel(state: AppState) {
                         shape = RoundedCornerShape(9.dp),
                         color = if (active) Accent else Color(0x0DFFFFFF),
                         border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Color.Transparent else Line),
-                        modifier = Modifier.clickable { state.jumpTo(i) },
+                        modifier = Modifier
+                            .clickable { state.jumpTo(i) }
+                            .semantics {
+                                contentDescription = "Move ${step.label}, step ${i + 1} of $total"
+                                stateDescription = if (active) "Selected" else "Not selected"
+                            },
                     ) {
                         Text(
                             step.label,
@@ -897,13 +1090,26 @@ private fun SolutionPanel(state: AppState) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                 Text("Speed", fontSize = 11.sp, color = Muted)
-                Slider(
-                    value = state.speed,
-                    onValueChange = { state.changeSpeed(it) },
-                    onValueChangeFinished = { state.persistSpeed() },
-                    valueRange = 0.1f..2.5f,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
+                Spacer(Modifier.weight(1f))
+                Text(speedText, fontSize = 11.sp, color = Color(0xFFCFE0FF))
+            }
+            Slider(
+                value = state.speed,
+                onValueChange = { state.changeSpeed(it) },
+                onValueChangeFinished = { state.persistSpeed() },
+                valueRange = 0.1f..2.5f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .semantics {
+                        contentDescription = "Animation speed"
+                        stateDescription = "$speedText, slow to fast"
+                    },
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                Text("Slow", fontSize = 9.5.sp, color = Muted)
+                Spacer(Modifier.weight(1f))
+                Text("Fast", fontSize = 9.5.sp, color = Muted)
             }
         }
     }
@@ -913,15 +1119,22 @@ private fun SolutionPanel(state: AppState) {
 
 @Composable
 private fun PyraScreen(state: AppState) {
+    BackHandler(enabled = state.pyraSolution != null) { state.closePyraminxSolution() }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleButton("←") { state.goHome() }
+            CircleButton("←", "Back to home") { state.goHome() }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text("Pyraminx", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text(pyraHint(state), color = Muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    state.solvedNotice ?: pyraHint(state),
+                    color = if (state.solvedNotice != null) Good else Muted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (state.pyraTargetName.isNotEmpty()) {
                 Surface(
@@ -941,10 +1154,13 @@ private fun PyraScreen(state: AppState) {
             }
         }
         val renderer = remember { PyraRenderer() }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
         Canvas(
             Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
+                .semantics {
+                    contentDescription = "Pyraminx view. Drag to rotate, pinch to zoom."
+                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -1005,6 +1221,30 @@ private fun PyraScreen(state: AppState) {
                 state.zoom,
             )
         }
+            val pyraTargetBoard = state.pyraTargetPreview()
+            if (pyraTargetBoard != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .semantics {
+                            contentDescription = "Target pattern: ${state.pyraTargetName}"
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Surface(
+                        color = Color(0xCC11151F),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+                    ) {
+                        Canvas(Modifier.size(56.dp).padding(4.dp)) {
+                            renderer.draw(this, pyraTargetBoard, 0.62, 0.42, null)
+                        }
+                    }
+                    Text("Target", fontSize = 9.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
         val stepNow = state.pyraSolution?.steps?.getOrNull(state.pyraCurrentStep)
         if (stepNow != null) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
@@ -1029,12 +1269,14 @@ private fun PyraScreen(state: AppState) {
 
 private fun pyraHint(state: AppState): String {
     val painted = state.pyraPainted()
-    return if (painted == 36) "Ready — hit Solve."
-    else "Face ${state.pyraStep + 1} of 4 · ${PYRA_FACE_NAMES[state.pyraStep]} · $painted/36"
+    if (painted == 36) return "Ready — hit Solve."
+    val at = PYRA_UI_ORDER.indexOf(state.pyraStep).coerceAtLeast(0)
+    return "Face ${at + 1} of 4 · ${PYRA_FACE_NAMES[state.pyraStep]} · $painted/36"
 }
 
 @Composable
 private fun PyraDock(state: AppState) {
+    var confirmClear by remember { mutableStateOf(false) }
     Surface(color = Panel2, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
@@ -1042,27 +1284,52 @@ private fun PyraDock(state: AppState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CircleButton("‹") { state.prevPyraFace() }
+                CircleButton("‹", "Previous face") { state.prevPyraFace() }
                 Row(
                     Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
                     for (i in 0 until 4) {
-                        val selected = state.pyraStep == i
+                        val f = PYRA_UI_ORDER[i]
+                        val selected = state.pyraStep == f
+                        val done = state.pyraFaceDone(f)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 Modifier
-                                    .size(38.dp)
+                                    .size(44.dp)
                                     .clip(RoundedCornerShape(11.dp))
                                     .background(if (selected) Color(0xFF1E2A44) else Color(0xFF151B27))
                                     .then(
                                         if (selected) Modifier.border(2.dp, Accent, RoundedCornerShape(11.dp))
                                         else Modifier.border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(11.dp)),
                                     )
-                                    .clickable { state.selectPyraFace(i) },
+                                    .selectable(selected = selected, role = Role.Tab) {
+                                        state.selectPyraFace(f)
+                                    }
+                                    .semantics {
+                                        contentDescription = "${PYRA_FACE_LONG[f]} face" +
+                                            if (done) ", complete" else ", empty cells"
+                                        stateDescription = if (selected) "Selected" else "Not selected"
+                                    },
                                 contentAlignment = Alignment.Center,
-                            ) { Text(PYRA_FACE_NAMES[i], fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                            if (state.pyraFaceDone(i)) {
+                            ) {
+                                Text(
+                                    PYRA_FACE_NAMES[f],
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                )
+                                if (selected) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 4.dp)
+                                            .width(14.dp)
+                                            .height(2.dp)
+                                            .background(Color(0xFFEEF2FF)),
+                                    )
+                                }
+                            }
+                            if (done) {
                                 Text("✓", fontSize = 9.sp, color = Good)
                             }
                         }
@@ -1070,16 +1337,20 @@ private fun PyraDock(state: AppState) {
                 }
                 OutlinedButton(
                     onClick = { state.nextPyraFace() },
-                    enabled = state.pyraStep < 3 && state.pyraFaceDone(state.pyraStep),
+                    enabled = PYRA_UI_ORDER.indexOf(state.pyraStep) in 0..2,
                     shape = RoundedCornerShape(11.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFCFE0FF)),
-                ) { Text("Next", fontSize = 12.sp) }
+                ) { Text("Next", fontSize = 12.sp, maxLines = 1) }
             }
             val renderer = remember { PyraRenderer() }
             Canvas(
                 Modifier
                     .fillMaxWidth()
                     .height(148.dp)
+                    .semantics {
+                        val faceName = PYRA_FACE_NAMES[state.pyraStep]
+                        contentDescription = "Pyraminx $faceName face, tap a sticker to paint it"
+                    }
                     .pointerInput(state.pyraStep, state.yaw, state.pitch) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
@@ -1130,19 +1401,43 @@ private fun PyraDock(state: AppState) {
                 for (i in 0 until 4) {
                     val remaining = state.pyraRemaining(i)
                     val selected = state.pyraSelected == i
+                    val available = remaining > 0
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             Modifier
-                                .size(42.dp)
-                                .alpha(if (remaining == 0) 0.5f else 1f)
+                                .size(48.dp)
+                                .alpha(if (available) 1f else 0.4f)
                                 .clip(RoundedCornerShape(13.dp))
                                 .background(paletteColor(i))
                                 .then(
                                     if (selected) Modifier.border(2.dp, Color(0xFFEEF2FF), RoundedCornerShape(13.dp))
                                     else Modifier.border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(13.dp)),
                                 )
-                                .clickable { state.selectPyraColour(i) },
-                        )
+                                .selectable(
+                                    selected = selected,
+                                    enabled = available,
+                                    role = Role.RadioButton,
+                                ) { state.selectPyraColour(i) }
+                                .semantics {
+                                    contentDescription = "${colourName(i)}, $remaining remaining"
+                                    stateDescription = when {
+                                        !available -> "Used up"
+                                        selected -> "Selected"
+                                        else -> "Not selected"
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected && available) {
+                                Text(
+                                    "✓",
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xCC0A0E16),
+                                )
+                            }
+                        }
                         Text(
                             "$remaining",
                             modifier = Modifier.padding(top = 2.dp),
@@ -1159,16 +1454,16 @@ private fun PyraDock(state: AppState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedButton(
-                    onClick = { state.clearPyraminx() },
+                    onClick = { confirmClear = true },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Muted),
-                ) { Text("Clear", fontSize = 13.sp) }
-                Spacer(Modifier.width(6.dp))
+                ) { Text("Clear all", fontSize = 12.sp, maxLines = 1) }
+                Spacer(Modifier.width(4.dp))
                 TextButton(
                     onClick = { state.autofillPyraminx() },
                     enabled = state.pyraPainted() < 36,
-                ) { Text("Fill rest", fontSize = 12.sp, color = Muted) }
-                Spacer(Modifier.width(6.dp))
+                ) { Text("Fill all faces", fontSize = 12.sp, color = Muted, maxLines = 1) }
+                Spacer(Modifier.width(4.dp))
                 Button(
                     onClick = { state.solvePyraminx() },
                     enabled = state.pyraPainted() == 36 && !state.solving,
@@ -1180,6 +1475,25 @@ private fun PyraDock(state: AppState) {
             }
         }
     }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear all stickers?") },
+            text = { Text("This removes every colour you have painted on this Pyraminx.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    state.clearPyraminx()
+                }) { Text("Clear all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Keep painting") }
+            },
+            containerColor = Panel,
+            titleContentColor = Color(0xFFEEF2FF),
+            textContentColor = Muted,
+        )
+    }
 }
 
 @Composable
@@ -1189,6 +1503,10 @@ private fun PyraSolutionPanel(state: AppState) {
     LaunchedEffect(state.pyraCurrentStep) {
         if (state.pyraCurrentStep >= 0) listState.animateScrollToItem(state.pyraCurrentStep)
     }
+    val total = sol.steps.size
+    val position = if (state.pyraCurrentStep >= 0) state.pyraCurrentStep + 1
+    else state.pyraPlayIndex.coerceAtMost(total)
+    val speedText = String.format(Locale.US, "%.1f×", state.speed)
     Surface(color = Panel, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1203,43 +1521,45 @@ private fun PyraSolutionPanel(state: AppState) {
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (state.pyraCurrentStep >= 0) "Now: ${sol.steps[state.pyraCurrentStep].label}" else "${sol.steps.size} moves",
+                        "Step $position of $total",
                         fontSize = 11.5.sp,
                         color = if (state.pyraCurrentStep >= 0) Color(0xFF8BC4FF) else Muted,
                     )
                     val phase = sol.steps.getOrNull(if (state.pyraCurrentStep >= 0) state.pyraCurrentStep else state.pyraPlayIndex)?.phase
-                    if (!phase.isNullOrEmpty()) {
-                        Text(phase, fontSize = 10.5.sp, color = Muted, maxLines = 1)
+                    val detail = when {
+                        state.pyraCurrentStep >= 0 -> "Now: ${sol.steps[state.pyraCurrentStep].label}"
+                        !phase.isNullOrEmpty() -> phase
+                        else -> "$total moves"
                     }
+                    Text(detail, fontSize = 10.5.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(
                     onClick = { state.stepPyraminxBackward() },
                     enabled = !state.pyraPlaying && !state.pyraStepping && state.pyraPlayIndex > 0,
+                    modifier = Modifier.semantics { contentDescription = "Previous move" },
                 ) { Text("◀", fontSize = 15.sp, color = Color(0xFFCFE0FF)) }
                 TextButton(
                     onClick = { state.stepPyraminxForward() },
-                    enabled = !state.pyraPlaying && !state.pyraStepping && state.pyraPlayIndex < sol.steps.size,
+                    enabled = !state.pyraPlaying && !state.pyraStepping && state.pyraPlayIndex < total,
+                    modifier = Modifier.semantics { contentDescription = "Next move" },
                 ) { Text("▶", fontSize = 15.sp, color = Color(0xFFCFE0FF)) }
                 Button(
                     onClick = { state.playPyraminx() },
                     shape = RoundedCornerShape(11.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0x336EA8FF), contentColor = Color(0xFFCFE0FF)),
                 ) {
-                    Text(
-                        when {
-                            state.pyraPlaying -> "Pause"
-                            state.pyraPlayIndex == 0 && !state.pyraDone -> "Solve"
-                            else -> "Play"
-                        },
-                        fontSize = 12.sp,
-                    )
+                    Text(if (state.pyraPlaying) "Pause" else "Play", fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(6.dp))
-                TextButton(onClick = { state.closePyraminxSolution() }) { Text("×", fontSize = 20.sp, color = Muted) }
+                TextButton(
+                    onClick = { state.closePyraminxSolution() },
+                    modifier = Modifier.semantics { contentDescription = "Close solution" },
+                ) { Text("×", fontSize = 20.sp, color = Muted) }
             }
             LazyRow(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 state = listState,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(sol.steps) { i, step ->
@@ -1248,7 +1568,12 @@ private fun PyraSolutionPanel(state: AppState) {
                         shape = RoundedCornerShape(9.dp),
                         color = if (active) Accent else Color(0x0DFFFFFF),
                         border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Color.Transparent else Line),
-                        modifier = Modifier.clickable { state.jumpPyraminx(i) },
+                        modifier = Modifier
+                            .clickable { state.jumpPyraminx(i) }
+                            .semantics {
+                                contentDescription = "Move ${step.label}, step ${i + 1} of $total"
+                                stateDescription = if (active) "Selected" else "Not selected"
+                            },
                     ) {
                         Text(
                             step.label,
@@ -1262,13 +1587,26 @@ private fun PyraSolutionPanel(state: AppState) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                 Text("Speed", fontSize = 11.sp, color = Muted)
-                Slider(
-                    value = state.speed,
-                    onValueChange = { state.changeSpeed(it) },
-                    onValueChangeFinished = { state.persistSpeed() },
-                    valueRange = 0.1f..2.5f,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
+                Spacer(Modifier.weight(1f))
+                Text(speedText, fontSize = 11.sp, color = Color(0xFFCFE0FF))
+            }
+            Slider(
+                value = state.speed,
+                onValueChange = { state.changeSpeed(it) },
+                onValueChangeFinished = { state.persistSpeed() },
+                valueRange = 0.1f..2.5f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .semantics {
+                        contentDescription = "Animation speed"
+                        stateDescription = "$speedText, slow to fast"
+                    },
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                Text("Slow", fontSize = 9.5.sp, color = Muted)
+                Spacer(Modifier.weight(1f))
+                Text("Fast", fontSize = 9.5.sp, color = Muted)
             }
         }
     }
@@ -1277,12 +1615,18 @@ private fun PyraSolutionPanel(state: AppState) {
 // ---------------------------------------------------------------- small bits
 
 @Composable
-private fun CircleButton(label: String, onClick: () -> Unit) {
+private fun CircleButton(label: String, description: String, onClick: () -> Unit) {
     Surface(
         shape = CircleShape,
         color = Color(0x990A0E16),
         border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-        modifier = Modifier.size(38.dp).clickable { onClick() },
+        modifier = Modifier
+            .size(48.dp)
+            .semantics {
+                contentDescription = description
+                role = Role.Button
+            }
+            .clickable { onClick() },
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(label, fontSize = 19.sp, color = Muted)

@@ -10,18 +10,21 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -40,6 +43,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -232,6 +240,7 @@ private fun TrainingLesson(lesson: Lesson, onBack: () -> Unit) {
 
 // ---------------------------------------------------------------- timer
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrainingTimer(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -344,34 +353,49 @@ private fun TrainingTimer(onBack: () -> Unit) {
             onBack = onBack,
         )
 
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(TrainingPuzzle.entries) { entry ->
+            TrainingPuzzle.entries.forEach { entry ->
                 val selected = entry == puzzle
                 Surface(
                     shape = RoundedCornerShape(11.dp),
                     color = if (selected) Color(0x336EA8FF) else Color.Transparent,
                     border = BorderStroke(1.dp, if (selected) Color(0x806EA8FF) else TLine),
-                    modifier = Modifier.clickable(enabled = !running) {
-                        puzzle = entry
-                        elapsedMs = 0
-                        inspectionSince = null
-                        inspectionMs = 0
-                        activePenalty = Penalty.NONE
-                        lastSolve = null
-                        hint = null
-                    },
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .selectable(
+                            selected = selected,
+                            enabled = !running,
+                            role = Role.Tab,
+                        ) {
+                            puzzle = entry
+                            elapsedMs = 0
+                            inspectionSince = null
+                            inspectionMs = 0
+                            activePenalty = Penalty.NONE
+                            lastSolve = null
+                            hint = null
+                        }
+                        .semantics {
+                            contentDescription = "${entry.label} puzzle"
+                            stateDescription = if (selected) "Selected" else "Not selected"
+                        },
                 ) {
-                    Text(
-                        entry.label,
+                    Box(
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) TInk else TMuted,
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            entry.label,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) TInk else TMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -390,21 +414,29 @@ private fun TrainingTimer(onBack: () -> Unit) {
                 shape = RoundedCornerShape(10.dp),
                 color = if (inspectionOn) Color(0x336EA8FF) else Color.Transparent,
                 border = BorderStroke(1.dp, if (inspectionOn) Color(0x806EA8FF) else TLine),
-                modifier = Modifier.clickable(enabled = !running) {
-                    inspectionOn = !inspectionOn
-                    if (!inspectionOn) {
-                        inspectionSince = null
-                        inspectionMs = 0
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .selectable(selected = inspectionOn, enabled = !running, role = Role.Switch) {
+                        inspectionOn = !inspectionOn
+                        if (!inspectionOn) {
+                            inspectionSince = null
+                            inspectionMs = 0
+                        }
                     }
-                },
+                    .semantics {
+                        contentDescription = "15 second inspection"
+                        stateDescription = if (inspectionOn) "On" else "Off"
+                    },
             ) {
-                Text(
-                    if (inspectionOn) "On" else "Off",
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (inspectionOn) TInk else TMuted,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        if (inspectionOn) "On" else "Off",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (inspectionOn) TInk else TMuted,
+                    )
+                }
             }
         }
 
@@ -532,7 +564,13 @@ private fun RecentSolves(puzzleSolves: List<TrainingSolve>, onCyclePenalty: (Tra
             } else {
                 recent.forEachIndexed { i, solve ->
                     Surface(
-                        modifier = Modifier.weight(1f).clickable { onCyclePenalty(solve) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onCyclePenalty(solve) }
+                            .semantics {
+                                contentDescription =
+                                    "Solve ${puzzleSolves.size - i}: ${formatSolve(solve.time)}, tap to change penalty"
+                            },
                         shape = RoundedCornerShape(10.dp),
                         color = TPanel,
                         border = BorderStroke(1.dp, TLine),
@@ -575,10 +613,14 @@ private fun TrainingHeader(title: String, subtitle: String, onBack: () -> Unit) 
     ) {
         Box(
             Modifier
-                .size(36.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(TPanel2)
                 .border(1.dp, TLine, CircleShape)
+                .semantics {
+                    contentDescription = "Back"
+                    role = Role.Button
+                }
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
