@@ -111,17 +111,25 @@ class FeatureTest {
     }
 
     @Test
-    fun fillPyraminxEmptyAndConflict() {
+    fun fillPyraminxEmptyAndPartial() {
         val out = InputFill.completePyraminx(IntArray(36) { -1 })
         assertNotNull(out)
         for (f in 0 until 4) {
             val c = out!![f * 9]
             for (k in 0 until 9) assertEquals(c, out[f * 9 + k])
         }
-        val conflict = IntArray(36) { -1 }
-        conflict[0] = 0
-        conflict[1] = 1
-        assertNull("a face with two colours cannot be a solved Pyraminx", InputFill.completePyraminx(conflict))
+        // Two colours on one face is a normal scrambled Pyraminx, not a conflict.
+        val partial = IntArray(36) { -1 }
+        partial[0] = 0
+        partial[1] = 1
+        val filled = InputFill.completePyraminx(partial)
+        assertNotNull("a scrambled-looking partial must complete", filled)
+        assertEquals(0, filled!![0])
+        assertEquals(1, filled[1])
+        assertNotNull("completed Pyraminx is not solvable", Pyraminx.solve(filled).moves)
+
+        val impossible = IntArray(36) { 0 }
+        assertNull("more than nine stickers of one colour is impossible", InputFill.completePyraminx(impossible))
     }
 
     private fun reached(cube: Cube, input: IntArray, moves: List<String>, target: IntArray, n: Int): Boolean {
