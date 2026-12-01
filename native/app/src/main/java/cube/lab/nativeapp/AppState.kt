@@ -22,12 +22,22 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 
-enum class Screen { Home, Cube, Picker, Pyraminx, Training }
+enum class Screen { Home, Cube, Picker, PyraPicker, Pyraminx, Training }
 enum class Phase { Input, Pattern }
 
 data class Sol(val start: IntArray, val steps: List<Step>, val doneTitle: String)
 
 private class SolveOut(val moves: List<String>, val steps: List<Step>? = null)
+
+private class PyraSolveOut(
+    val phases: List<HumanPhase>,
+    val extra: List<String> = emptyList(),
+    val goal: IntArray? = null,
+    val name: String = "",
+)
+
+/** Verified pattern moves plus the board they must reach in the input scheme. */
+class PatternSolution(val moves: List<String>, val expected: IntArray)
 
 private fun humanSteps(cube: Cube, phases: List<HumanPhase>): List<Step> {
     val steps = ArrayList<Step>()
@@ -119,6 +129,11 @@ class AppState(private val context: Context) {
     var pyraSelectedCell by mutableStateOf<Int?>(null)
     var customMode by mutableStateOf(false)
     var customCubes by mutableStateOf<List<CustomCube>>(emptyList())
+    var pyraPickerOptions by mutableStateOf<List<PatternOption>>(emptyList())
+    var pyraTargetName by mutableStateOf("")
+    private var pyraTarget: IntArray? = null
+    private var pyraTargetMoves: List<String> = emptyList()
+    private var pyraGoal: IntArray? = null
     private val customsFile get() = File(context.filesDir, "custom_cubes.json")
     private var pyraPauseRequested = false
 
@@ -126,6 +141,7 @@ class AppState(private val context: Context) {
     private var playJob: Job? = null
     private var messageJob: Job? = null
     private var solveJob: Job? = null
+    private var pyraSolveJob: Job? = null
     private var checkJob: Job? = null
     private var pickerJob: Job? = null
 
@@ -159,6 +175,12 @@ class AppState(private val context: Context) {
         solving = false
     }
 
+    private fun cancelPyraSolve() {
+        pyraSolveJob?.cancel()
+        pyraSolveJob = null
+        solving = false
+    }
+
     private fun loadCustoms() {
         customCubes = try {
             val f = customsFile
@@ -166,14 +188,16 @@ class AppState(private val context: Context) {
             else {
                 val arr = JSONArray(f.readText())
                 (0 until arr.length()).mapNotNull { i ->
-                    val o = arr.getJSONObject(i)
-                    val a = o.getJSONArray("solved")
-                    CustomCube(
-                        o.getLong("id"),
-                        o.getString("name"),
-                        o.getInt("n"),
-                        IntArray(a.length()) { a.getInt(it) },
-                    )
+                    runCatching {
+                        val o = arr.getJSONObject(i)
+                        val c = o.getInt("n")
+                        if (c !in 1..7) return@runCatching null
+                        val a = o.getJSONArray("solved")
+                        if (a.length() != 6 * c * c) return@runCatching null
+                        val solved = IntArray(a.length()) { a.getInt(it) }
+                        if (solved.any { it !in -1..5 }) return@runCatching null
+                        CustomCube(o.getLong("id"), o.getString("name"), c, solved)
+                    }.getOrNull()
                 }
             }
         } catch (t: Throwable) {
@@ -192,7 +216,15 @@ class AppState(private val context: Context) {
                 o.put("solved", JSONArray(c.solved.toList()))
                 arr.put(o)
             }
-            customsFile.writeText(arr.toString())
+            // Write a sibling temp file first, so a crash cannot leave half a
+            // JSON array where the saved cubes used to be.
+            val tmp = File(context.filesDir, "custom_cubes.json.tmp")
+            val text = arr.toString()
+            tmp.writeText(text)
+            if (!tmp.renameTo(customsFile)) {
+                customsFile.writeText(text)
+                tmp.delete()
+            }
         } catch (t: Throwable) {
             notify("Could not save the custom cube.")
         }
@@ -291,16 +323,45 @@ class AppState(private val context: Context) {
     }
 
     fun openPyraminx() {
+        resetPyraminx()
+        pyraTarget = null
+        pyraTargetMoves = emptyList()
+        pyraTargetName = ""
+        screen = Screen.Pyraminx
+    }
+
+    fun openPyraPicker() {
+        cancelPyraSolve()
         playJob?.cancel()
         viewJob?.cancel()
+        screen = Screen.PyraPicker
+        pyraPickerOptions = pyraPatternOptions()
+    }
+
+    fun startPyraPattern(option: PatternOption) {
+        resetPyraminx()
+        pyraTarget = option.board.copyOf()
+        pyraTargetMoves = option.moves
+        pyraTargetName = option.name
         screen = Screen.Pyraminx
+        notify("Input your Pyraminx to reach ${option.name}.")
+    }
+
+    private fun resetPyraminx() {
+        cancelPyraSolve()
+        playJob?.cancel()
+        viewJob?.cancel()
         pyraBoard = IntArray(36) { -1 }
         pyraSelected = 0
         pyraSolution = null
         pyraPlaying = false
+        pyraStepping = false
         pyraDone = false
         pyraAnim = null
         pyraStep = 0
+        pyraPlayIndex = 0
+        pyraCurrentStep = -1
+        pyraGoal = null
         val view = pyraFaceView(0)
         yaw = view.first
         pitch = view.second
@@ -308,6 +369,7 @@ class AppState(private val context: Context) {
     }
 
     fun selectPyraColour(colour: Int) {
+        cancelPyraSolve()
         pyraSelected = colour.coerceIn(0, 3)
         val cell = pyraSelectedCell
         if (cell != null) {
@@ -382,6 +444,7 @@ class AppState(private val context: Context) {
     }
 
     fun paintPyra(cell: Int) {
+        cancelPyraSolve()
         if (pyraSolution != null) {
             playJob?.cancel()
             pyraPlaying = false
@@ -407,6 +470,7 @@ class AppState(private val context: Context) {
     }
 
     fun autofillPyraminx() {
+        cancelPyraSolve()
         if (pyraSolution != null) {
             playJob?.cancel()
             pyraPlaying = false
@@ -424,11 +488,13 @@ class AppState(private val context: Context) {
     }
 
     fun clearPyraminx() {
+        cancelPyraSolve()
         playJob?.cancel()
         pyraPlaying = false
         pyraStepping = false
         pyraSolution = null
         pyraDone = false
+        pyraGoal = null
         pyraAnim = null
         pyraBoard = IntArray(36) { -1 }
         pyraSelectedCell = null
@@ -442,25 +508,79 @@ class AppState(private val context: Context) {
             return
         }
         val input = pyraBoard.copyOf()
+        val wantedTarget = pyraTarget?.copyOf()
+        val wantedMoves = pyraTargetMoves
+        val wantedName = pyraTargetName
         solving = true
-        scope.launch {
-            val phases = withContext(Dispatchers.Default) { HumanPyra.solve(input) }
+        pyraSolveJob = scope.launch {
+            val out = withContext(Dispatchers.Default) {
+                if (wantedTarget == null) {
+                    val phases = HumanPyra.solve(input) ?: return@withContext null
+                    if (!Pyraminx.isSolved(applyPyra(input, phases.flatMap { it.moves }))) {
+                        return@withContext null
+                    }
+                    PyraSolveOut(phases)
+                } else {
+                    val expected = pyraTargetInInputScheme(input, wantedTarget) ?: return@withContext null
+                    if (input.contentEquals(expected)) {
+                        return@withContext PyraSolveOut(emptyList(), goal = expected, name = wantedName)
+                    }
+                    val phases = HumanPyra.solve(input) ?: return@withContext null
+                    // Catalogue algorithms already run solved -> target; an
+                    // unknown target is solved back and inverted.
+                    val extra = if (wantedMoves.isNotEmpty()) wantedMoves else {
+                        Pyraminx.solve(wantedTarget).moves?.let { invPyraSeq(it) }
+                            ?: return@withContext null
+                    }
+                    val all = phases.flatMap { it.moves } + extra
+                    if (!applyPyra(input, all).contentEquals(expected)) return@withContext null
+                    PyraSolveOut(phases, extra, expected, wantedName)
+                }
+            }
             solving = false
-            if (phases == null) {
-                notify("Those stickers cannot be a real Pyraminx.")
+            if (screen != Screen.Pyraminx || !pyraBoard.contentEquals(input) || pyraSolution != null) {
                 return@launch
             }
-            if (phases.isEmpty()) {
-                notify("This Pyraminx is already solved.")
+            if (out == null) {
+                notify(
+                    if (wantedTarget != null) "That Pyraminx pattern could not be solved. Check the colours."
+                    else "Those stickers cannot be a real Pyraminx.",
+                )
+                return@launch
+            }
+            if (out.phases.isEmpty() && out.extra.isEmpty()) {
+                notify(
+                    if (wantedTarget != null) "Already at ${wantedName.ifEmpty { "that pattern" }}."
+                    else "This Pyraminx is already solved.",
+                )
                 return@launch
             }
             val steps = withContext(Dispatchers.Default) {
-                phases.flatMap { p ->
-                    Pyraminx.mergeMoves(p.moves).map { s ->
-                        PyraStep(s.key, s.axis, s.tip, s.count, s.label, p.name, p.alg)
+                val list = ArrayList<PyraStep>()
+                for (p in out.phases) {
+                    for (s in Pyraminx.mergeMoves(p.moves)) {
+                        list.add(PyraStep(s.key, s.axis, s.tip, s.count, s.label, p.name, p.alg))
                     }
                 }
+                if (out.extra.isNotEmpty()) {
+                    for (s in Pyraminx.mergeMoves(out.extra)) {
+                        list.add(PyraStep(s.key, s.axis, s.tip, s.count, s.label, "Target", out.name))
+                    }
+                }
+                list
             }
+            if (screen != Screen.Pyraminx || !pyraBoard.contentEquals(input)) return@launch
+            var played = input
+            for (s in steps) {
+                val move = Pyraminx.moves[s.key] ?: return@launch
+                repeat(s.count) { played = Pyraminx.applyPerm(played, move.perm) }
+            }
+            val reached = out.goal?.let { played.contentEquals(it) } ?: Pyraminx.isSolved(played)
+            if (!reached) {
+                notify("The Pyraminx solution did not reach the goal. Please report it.")
+                return@launch
+            }
+            pyraGoal = out.goal
             pyraSolution = PyraSol(input, steps)
             pyraDone = false
             pyraPlayIndex = 0
@@ -470,6 +590,9 @@ class AppState(private val context: Context) {
             animateView(0.62f, 0.42f)
         }
     }
+
+    private fun pyraReached(board: IntArray): Boolean =
+        pyraGoal?.let { board.contentEquals(it) } ?: Pyraminx.isSolved(board)
 
     fun playPyraminx() {
         val sol = pyraSolution ?: return
@@ -506,7 +629,7 @@ class AppState(private val context: Context) {
                 pyraPlayIndex = i
                 if (pyraPauseRequested) break
             }
-            if (pyraPlayIndex >= sol.steps.size) pyraDone = Pyraminx.isSolved(pyraBoard)
+            if (pyraPlayIndex >= sol.steps.size) pyraDone = pyraReached(pyraBoard)
             pyraPlaying = false
             pyraCurrentStep = -1
             pyraAnim = null
@@ -532,7 +655,7 @@ class AppState(private val context: Context) {
                 delay((220 / speed).toLong())
             }
             pyraPlayIndex = index + 1
-            pyraDone = pyraPlayIndex >= sol.steps.size
+            pyraDone = pyraPlayIndex >= sol.steps.size && pyraReached(pyraBoard)
             pyraStepping = false
         }
     }
@@ -577,7 +700,7 @@ class AppState(private val context: Context) {
         pyraBoard = b
         pyraAnim = null
         pyraPlayIndex = index + 1
-        pyraDone = index == sol.steps.size - 1
+        pyraDone = index == sol.steps.size - 1 && pyraReached(b)
         pyraCurrentStep = -1
     }
 
@@ -589,6 +712,7 @@ class AppState(private val context: Context) {
         pyraSolution = null
         pyraAnim = null
         pyraDone = false
+        pyraGoal = null
         pyraCurrentStep = -1
         pyraPlayIndex = 0
     }
@@ -647,6 +771,7 @@ class AppState(private val context: Context) {
         playJob?.cancel()
         viewJob?.cancel()
         solveJob?.cancel()
+        cancelPyraSolve()
         checkJob?.cancel()
         pickerJob?.cancel()
         solving = false
@@ -930,40 +1055,20 @@ class AppState(private val context: Context) {
             var expectedTarget: IntArray? = null
             val result: SolveOut? = withContext(Dispatchers.Default) {
                 if (!Kociemba.ensure(context)) return@withContext null
-                expectedTarget = wantedTarget?.let { targetInInputScheme(cubeNow, input, it, nn) }
-                if (wantedTarget != null && expectedTarget == null) return@withContext null
                 if (nn >= 4) {
                     if (wantedTarget != null) {
-                        if (input.contentEquals(expectedTarget)) return@withContext SolveOut(emptyList())
                         val targetIsSolved = cubeNow.isSolved(wantedTarget)
                         val knownAlg: List<String>? = when {
                             targetIsSolved -> emptyList()
                             wantedAlg.isNotEmpty() -> wantedAlg
-                            else -> {
-                                val ti = patternIndexForBoard(nn, wantedTarget)
-                                if (ti > 0) patternMoves(nn, ti) else null
-                            }
+                            else -> patternIndexForBoard(nn, wantedTarget)
+                                .takeIf { it > 0 }
+                                ?.let { patternMoves(nn, it) }
                         }
-                        if (knownAlg != null) {
-                            val toSolved = solveBigToSolved(cubeNow, input, nn)
-                            if (toSolved != null) {
-                                val all = toSolved + knownAlg
-                                if (cubeNow.apply(input, all).contentEquals(expectedTarget!!)) {
-                                    return@withContext SolveOut(all)
-                                }
-                            }
-                        }
-                        // Custom/unknown target: solve input and target generically
-                        // in the home scheme, then compose the two legs.
-                        val perm = BigCube.inferHomePerm(cubeNow, input) ?: return@withContext null
-                        val mappedInput = BigCube.mapToHome(input, perm)
-                        val targetPerm = BigCube.inferHomePerm(cubeNow, wantedTarget) ?: return@withContext null
-                        val mappedTarget = BigCube.mapToHome(wantedTarget, targetPerm)
-                        val toSolvedInput = BigCube.solve(cubeNow, mappedInput) ?: return@withContext null
-                        val toSolvedTarget = BigCube.solve(cubeNow, mappedTarget) ?: return@withContext null
-                        val all = toSolvedInput + invSeq(toSolvedTarget)
-                        if (!cubeNow.apply(input, all).contentEquals(expectedTarget!!)) return@withContext null
-                        return@withContext SolveOut(all)
+                        val solution = solvePatternShort(cubeNow, input, wantedTarget, knownAlg, nn)
+                            ?: return@withContext null
+                        expectedTarget = solution.expected
+                        return@withContext SolveOut(solution.moves)
                     }
                     val perm = BigCube.inferHomePerm(cubeNow, input) ?: return@withContext null
                     val mappedInput = BigCube.mapToHome(input, perm)
@@ -981,9 +1086,10 @@ class AppState(private val context: Context) {
                     return@withContext BigCube.solve(cubeNow, mappedInput)?.let { SolveOut(it) }
                 }
                 if (wantedTarget != null) {
-                    val moves = solveInto(cubeNow, input, wantedTarget, nn) ?: return@withContext null
-                    if (!cubeNow.apply(input, moves).contentEquals(expectedTarget!!)) return@withContext null
-                    SolveOut(moves)
+                    val solution = solvePatternShort(cubeNow, input, wantedTarget, wantedAlg, nn)
+                        ?: return@withContext null
+                    expectedTarget = solution.expected
+                    SolveOut(solution.moves)
                 } else if (nn == 3) {
                     val scheme = schemeFor(cubeNow, input, nn) ?: return@withContext null
                     val state = decodeCubies(input, cubeNow, scheme) ?: return@withContext null
@@ -992,10 +1098,13 @@ class AppState(private val context: Context) {
                     scheme.forEachIndexed { f, c -> faceOfColour[c] = f }
                     if (faceOfColour.any { it < 0 }) return@withContext null
                     val faceBoard = IntArray(54) { faceOfColour[input[it]] }
-                    val phases = Human3.solve(faceBoard) ?: return@withContext null
-                    val out = cubeNow.apply(input, phases.flatMap { it.moves })
-                    if (!cubeNow.isSolved(out)) return@withContext null
-                    SolveOut(phases.flatMap { it.moves }, humanSteps(cubeNow, phases))
+                    val phases = Human3.solve(faceBoard)
+                    val humanMoves = phases?.flatMap { it.moves }
+                    val moves = humanMoves?.takeIf { cubeNow.isSolved(cubeNow.apply(input, it)) }
+                        ?: Kociemba.solveCube(state)
+                            ?.takeIf { cubeNow.isSolved(cubeNow.apply(input, it)) }
+                        ?: return@withContext null
+                    SolveOut(moves, if (phases != null && humanMoves == moves) humanSteps(cubeNow, phases) else null)
                 } else if (nn == 2) {
                     val scheme = schemeFor(cubeNow, input, nn) ?: return@withContext null
                     val state = decodeCubies(input, cubeNow, scheme) ?: return@withContext null
@@ -1004,21 +1113,14 @@ class AppState(private val context: Context) {
                     scheme.forEachIndexed { f, c -> faceOfColour[c] = f }
                     if (faceOfColour.any { it < 0 }) return@withContext null
                     val faceBoard = IntArray(24) { faceOfColour[input[it]] }
-                    val phases = Human2.solve(faceBoard) ?: return@withContext null
-                    val out = cubeNow.apply(input, phases.flatMap { it.moves })
-                    if (!cubeNow.isSolved(out)) return@withContext null
-                    SolveOut(phases.flatMap { it.moves }, humanSteps(cubeNow, phases))
-                } else {
-                    val scheme = schemeFor(cubeNow, input, nn) ?: return@withContext null
-                    val state = decodeCubies(input, cubeNow, scheme) ?: return@withContext null
-                    if (!isValidState(state, nn)) return@withContext null
-                    val moves = if (nn == 2) Kociemba.solveCorners(state.cp, state.co)
-                    else Kociemba.solveCube(state)
-                    if (moves == null) return@withContext null
-                    val out = cubeNow.apply(input, moves)
-                    if (!cubeNow.isSolved(out)) return@withContext null
-                    SolveOut(moves)
-                }
+                    val phases = Human2.solve(faceBoard)
+                    val humanMoves = phases?.flatMap { it.moves }
+                    val moves = humanMoves?.takeIf { cubeNow.isSolved(cubeNow.apply(input, it)) }
+                        ?: Kociemba.solveCorners(state.cp, state.co)
+                            ?.takeIf { cubeNow.isSolved(cubeNow.apply(input, it)) }
+                        ?: return@withContext null
+                    SolveOut(moves, if (phases != null && humanMoves == moves) humanSteps(cubeNow, phases) else null)
+                } else return@withContext null
             }
             solving = false
             if (nn != n || cubeNow !== cube || screen != Screen.Cube ||
@@ -1375,8 +1477,11 @@ private val PATTERN_2 = listOf(
     PatternAlgo("Two-colour", CUBE_IN_CUBE),
 )
 
-// 3x3-only art: these two do not scale meaningfully to big cubes.
-private val PATTERN_BIG = PATTERN_3.filter { it.name != "Cube in a cube in a cube" && it.name != "Superflip" }
+// Outer-layer turns cannot reproduce 3x3-only art on a 5x5-7x7, so only the
+// names whose generated stickers still match the name are offered there.
+private val PATTERN_BIG = PATTERN_3.filter {
+    it.name in setOf("Checkerboard", "Six spots", "Cross", "Four spots")
+}
 
 // Genuine 4x4 art (wide/slice moves), from the classic 4x4 pattern set.
 private val PATTERN_4 = PATTERN_BIG + listOf(
@@ -1413,7 +1518,9 @@ fun solveBigToSolved(cube: Cube, input: IntArray, n: Int): List<String>? {
     if (cube.isSolved(input)) return emptyList()
     for (i in 1 until patternNames(n).size) {
         val expected = targetInInputScheme(cube, input, patternBoard(n, i), n) ?: continue
-        if (expected.contentEquals(input)) return invSeq(patternMoves(n, i))
+        if (!expected.contentEquals(input)) continue
+        val back = invSeq(patternMoves(n, i))
+        if (cube.isSolved(cube.apply(input, back))) return back
     }
     val perm = BigCube.inferHomePerm(cube, input) ?: return null
     val mapped = BigCube.mapToHome(input, perm)
@@ -1460,4 +1567,189 @@ fun patternPossible(board: IntArray, n: Int): Boolean {
         val c = Cube(3)
         c.isSolved(c.apply(board, moves))
     }
+}
+
+// ---------------------------------------------------- short pattern composition
+
+/** Face relabellings that re-orient a pattern algorithm round the cube. */
+private val PATTERN_FACE_ROTATIONS: List<IntArray> = ROTATION_SCHEMES.map { scheme ->
+    IntArray(6) { face -> scheme.indexOf(HOME_COLORS[face]) }
+}
+
+private fun patternAlgVariants(alg: List<String>): List<List<String>> {
+    if (alg.isEmpty()) return listOf(alg)
+    val out = ArrayList<List<String>>()
+    out.add(alg)
+    for (map in PATTERN_FACE_ROTATIONS) {
+        val mapped = alg.map { move ->
+            val c = move[0]
+            if (FACE_KEYS.indexOf(c.toString()) >= 0) {
+                FACE_KEYS[map[faceIndexOf(c)]] + move.substring(1)
+            } else move
+        }
+        if (out.none { it == mapped }) out.add(mapped)
+    }
+    return out
+}
+
+/**
+ * Verified pattern solve: finish [input], then apply [alg] from the finished
+ * cube (retrying face-conjugated variants), with the generic two-leg solver as
+ * fallback. The returned expected board is checked against the input scheme on
+ * the real board.
+ */
+fun solvePatternShort(
+    cube: Cube,
+    input: IntArray,
+    target: IntArray,
+    alg: List<String>?,
+    n: Int,
+): PatternSolution? {
+    if (n <= 3) {
+        val expected = targetInInputScheme(cube, input, target, n) ?: return null
+        if (input.contentEquals(expected)) return PatternSolution(emptyList(), expected)
+        val moves = solveInto(cube, input, target, n) ?: return null
+        if (!cube.apply(input, moves).contentEquals(expected)) return null
+        return PatternSolution(moves, expected)
+    }
+    // Big cubes: the input's real scheme is only known once it is solved, so
+    // solve first and build the expected target in that same frame.
+    val toSolved = solveBigToSolved(cube, input, n) ?: return null
+    val solved = cube.apply(input, toSolved)
+    // A solved target is reached by the solved leg itself. A null algorithm is
+    // a user-painted board in the input's own colours; catalogue patterns are
+    // in the HOME scheme and are recoloured into the input's solved frame.
+    val expected = when {
+        cube.isSolved(target) -> solved.copyOf()
+        alg == null -> target.copyOf()
+        else -> targetInSolvedScheme(cube, solved, target) ?: return null
+    }
+    if (input.contentEquals(expected)) return PatternSolution(emptyList(), expected)
+    if (alg != null) {
+        for (variant in patternAlgVariants(alg)) {
+            val all = toSolved + variant
+            if (cube.apply(input, all).contentEquals(expected)) return PatternSolution(all, expected)
+        }
+    }
+    if (cube.isSolved(target)) {
+        return PatternSolution(toSolved, expected).takeIf {
+            cube.apply(input, it.moves).contentEquals(expected)
+        }
+    }
+    // Custom/unknown targets: solve the target in the home scheme and compose.
+    val targetPerm = BigCube.inferHomePerm(cube, target) ?: return null
+    val mappedTarget = BigCube.mapToHome(target, targetPerm)
+    val toSolvedTarget = BigCube.solve(cube, mappedTarget) ?: return null
+    val all = toSolved + invSeq(toSolvedTarget)
+    if (!cube.apply(input, all).contentEquals(expected)) return null
+    return PatternSolution(all, expected)
+}
+
+/** Recolour a HOME-scheme [target] into the colour scheme of a solved board. */
+fun targetInSolvedScheme(cube: Cube, solved: IntArray, target: IntArray): IntArray? {
+    val n = cube.n
+    if (solved.size != 6 * n * n || !cube.isSolved(solved)) return null
+    val scheme = IntArray(6) { solved[it * n * n] }
+    if (scheme.any { it < 0 } || scheme.toSet().size != 6) return null
+    return IntArray(target.size) { i ->
+        val c = target[i]
+        if (c < 0) -1 else {
+            val f = HOME_COLORS.indexOf(c)
+            if (f < 0) return null
+            scheme[f]
+        }
+    }
+}
+
+// -------------------------------------------------------- pyraminx patterns
+
+/** A Pyraminx pattern as moves from solved; each name is read off the result. */
+private data class PyraPatternAlgo(val name: String, val moves: List<String>)
+
+private val PYRA_PATTERNS = listOf(
+    PyraPatternAlgo("Twisted tips", listOf("u", "r", "l", "b")),
+    PyraPatternAlgo("Two twisted tips", listOf("u", "r")),
+    PyraPatternAlgo(
+        "Three-face checker",
+        listOf("R", "U", "R'", "U", "R", "U", "R'"),
+    ),
+    PyraPatternAlgo("Pinwheel", listOf("U", "R", "L", "B")),
+    PyraPatternAlgo(
+        "Corner swaps",
+        listOf("R", "L", "R'", "L'", "R", "L", "R'", "L'"),
+    ),
+    PyraPatternAlgo(
+        "Triple spot",
+        listOf("U", "R", "U", "R'", "U", "R", "U", "R'"),
+    ),
+)
+
+fun pyraPatternNames(): List<String> = listOf("Solved") + PYRA_PATTERNS.map { it.name }
+
+fun pyraPatternMoves(index: Int): List<String> =
+    if (index <= 0) emptyList() else PYRA_PATTERNS.getOrNull(index - 1)?.moves ?: emptyList()
+
+fun applyPyra(board: IntArray, moves: List<String>): IntArray {
+    var out = board
+    for (key in moves) out = Pyraminx.applyPerm(out, Pyraminx.moves[key]!!.perm)
+    return out
+}
+
+fun invPyraSeq(seq: List<String>): List<String> = seq.asReversed().map {
+    if (it.endsWith("'")) it.dropLast(1) else "$it'"
+}
+
+fun pyraPatternBoard(index: Int): IntArray =
+    applyPyra(Pyraminx.solvedColors(), pyraPatternMoves(index))
+
+fun pyraPatternOptions(): List<PatternOption> {
+    val names = pyraPatternNames()
+    return names.indices.map { PatternOption(names[it], pyraPatternBoard(it), pyraPatternMoves(it)) }
+}
+
+/** Face -> sticker colour for a legal Pyraminx, or null. */
+fun pyraFaceColours(board: IntArray): IntArray? {
+    if (board.size != 36 || board.any { it < 0 }) return null
+    val counts = HashMap<Int, Int>()
+    for (c in board) counts[c] = (counts[c] ?: 0) + 1
+    if (counts.size != 4 || counts.values.any { it != 9 }) return null
+    val opposite = intArrayOf(3, 2, 1, 0)
+    val face = IntArray(4)
+    for (v in 0 until 4) {
+        val seen = Pyraminx.centers[v].cells.map { board[it] }.toSet()
+        if (seen.size != 3) return null
+        val missing = counts.keys.filter { it !in seen }
+        if (missing.size != 1) return null
+        face[opposite[v]] = missing[0]
+    }
+    return face.takeIf { it.toSet().size == 4 }
+}
+
+/** [target] recoloured into [input]'s scheme, or null when a scheme is unknown. */
+fun pyraTargetInInputScheme(input: IntArray, target: IntArray): IntArray? {
+    val inputFace = pyraFaceColours(input) ?: return null
+    val targetFace = pyraFaceColours(target) ?: return null
+    val map = IntArray(4)
+    for (c in 0 until 4) {
+        val f = targetFace.indexOf(c)
+        if (f < 0) return null
+        map[c] = inputFace[f]
+    }
+    return IntArray(target.size) { i -> target[i].let { if (it < 0) -1 else map[it] } }
+}
+
+/** Moves from [input] into [target] in the input colour scheme, verified. */
+fun solvePyraInto(input: IntArray, target: IntArray, alg: List<String>? = null): List<String>? {
+    val expected = pyraTargetInInputScheme(input, target) ?: return null
+    if (input.contentEquals(expected)) return emptyList()
+    // Catalogue algorithms already run solved -> target; an unknown target is
+    // solved back and inverted.
+    val targetAlg = if (alg != null && alg.isNotEmpty()) alg else {
+        Pyraminx.solve(target).moves?.let { invPyraSeq(it) } ?: return null
+    }
+    val toSolved = HumanPyra.solve(input)?.flatMap { it.moves }
+        ?: Pyraminx.solve(input).moves
+        ?: return null
+    val all = toSolved + targetAlg
+    return all.takeIf { applyPyra(input, it).contentEquals(expected) }
 }

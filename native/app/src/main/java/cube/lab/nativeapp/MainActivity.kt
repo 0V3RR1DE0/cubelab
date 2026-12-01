@@ -127,6 +127,7 @@ fun App(state: AppState) {
             Screen.Home -> HomeScreen(state)
             Screen.Cube -> CubeScreen(state)
             Screen.Picker -> PickerScreen(state)
+            Screen.PyraPicker -> PyraPickerScreen(state)
             Screen.Pyraminx -> PyraScreen(state)
             Screen.Training -> TrainingScreen(onClose = { state.goHome() })
         }
@@ -235,13 +236,30 @@ private fun HomeScreen(state: AppState) {
                 )
             }
         } else if (state.homeTab == 1) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Card(
+                    onClick = { state.openPyraPicker() },
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MiniPyra(Modifier.size(92.dp))
+                        Column(Modifier.padding(start = 14.dp)) {
+                            Text("Pyraminx", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text("36 stickers · 4 tips", fontSize = 11.5.sp, color = Muted)
+                            Text("Pick a target pattern", fontSize = 11.5.sp, color = Color(0xFF9FE6B4))
+                        }
+                    }
+                }
+            }
             items(6) { index ->
                 val id = index + 2
                 PuzzleCard(id, "Pick a target pattern") { state.openPicker(id) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Patterns work on every size 2×2–7×7; impossible patterns are filtered out.",
+                    "Patterns work on every size 2×2–7×7 and on the Pyraminx; impossible ones are filtered out.",
                     color = Muted,
                     fontSize = 11.5.sp,
                     modifier = Modifier.padding(top = 8.dp),
@@ -432,6 +450,53 @@ private fun PatternPreview(n: Int, board: IntArray, modifier: Modifier = Modifie
     Canvas(modifier) {
         // Three-face 3/4 view, so a pattern preview shows more than the front.
         renderer.draw(this, board, -0.62, 0.5, null)
+    }
+}
+
+// ---------------------------------------------------------------- pyra picker
+
+@Composable
+private fun PyraPickerScreen(state: AppState) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircleButton("←") { state.goHome() }
+            Column(Modifier.padding(start = 12.dp)) {
+                Text("Pyraminx", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Pick a target pattern", color = Muted, fontSize = 12.sp)
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(140.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(state.pyraPickerOptions) { option ->
+                PyraPatternCard(option) { state.startPyraPattern(option) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PyraPatternCard(option: PatternOption, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            val renderer = remember { PyraRenderer() }
+            Canvas(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                renderer.draw(this, option.board, 0.62, 0.42, null)
+            }
+            Text(option.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Solve into this", fontSize = 11.5.sp, color = Muted)
+        }
     }
 }
 
@@ -858,6 +923,22 @@ private fun PyraScreen(state: AppState) {
                 Text("Pyraminx", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(pyraHint(state), color = Muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (state.pyraTargetName.isNotEmpty()) {
+                Surface(
+                    color = Color(0x226EA8FF),
+                    shape = RoundedCornerShape(9.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x556EA8FF)),
+                ) {
+                    Text(
+                        "Goal: ${state.pyraTargetName}",
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        fontSize = 10.5.sp,
+                        color = Color(0xFFCFE0FF),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         val renderer = remember { PyraRenderer() }
         Canvas(
@@ -1113,7 +1194,11 @@ private fun PyraSolutionPanel(state: AppState) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (state.pyraDone) "Solved!" else "Solution",
+                        when {
+                            !state.pyraDone -> "Solution"
+                            state.pyraTargetName.isNotEmpty() -> "Pattern reached!"
+                            else -> "Solved!"
+                        },
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
