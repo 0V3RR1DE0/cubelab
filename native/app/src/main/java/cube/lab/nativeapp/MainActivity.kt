@@ -70,9 +70,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -170,7 +172,9 @@ fun App(state: AppState) {
             ) {
                 Text(
                     msg,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .semantics { liveRegion = LiveRegionMode.Assertive },
                     color = Bad,
                     fontSize = 13.sp,
                 )
@@ -562,6 +566,7 @@ private fun CubeScreen(state: AppState) {
                 val status = state.issue ?: state.solvedNotice ?: hint(state)
                 Text(
                     status,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = when {
                         state.issue != null -> Bad
                         state.solvedNotice != null -> Good
@@ -1130,6 +1135,7 @@ private fun PyraScreen(state: AppState) {
                 Text("Pyraminx", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     state.solvedNotice ?: pyraHint(state),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = if (state.solvedNotice != null) Good else Muted,
                     fontSize = 11.5.sp,
                     maxLines = 1,
